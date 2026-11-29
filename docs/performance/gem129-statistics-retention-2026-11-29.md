@@ -169,3 +169,34 @@ Die zuvor aufgefuehrte native Schemamessung enthaelt diesen spaeteren
 Input-Override nicht. Seine Wirkung wird separat unter den echten
 Produktionslimits und ueber weitere Publikationsintervalle geprueft; ein erster
 Erfolg allein koennte auch durch erwaermte Caches beguenstigt werden.
+
+## Inventory-Abfrage unter regulaerer Verarbeitung
+
+Die abschliessende Live-Probe zeigte trotz erfolgreicher Retention erneut
+einen Statistik-503 waehrend eines regulaeren Story-Laufs. Eine nachfolgende
+Probe ausserhalb der Publikation war mit HTTP 200 in 22 Sekunden erfolgreich;
+ein einzelner schneller Abruf ist daher kein ausreichender Stabilitaetsnachweis.
+
+Der reale Inventory-Plan enthaelt neben den benoetigten Kennzahlen drei
+vollstaendige Payload-Zaehlen aus der Health-View, deren Ergebnisse die
+Statistik nicht verwendet. Ausserdem liest er Artikel fuer Anzahl und Domains
+getrennt. Die Statistik berechnet ihre fuenf Bestandswerte deshalb direkt aus
+den Basistabellen: ein gemeinsames Artikelaggregat, drei Domaenenzaehlungen,
+die unveraendert exakten Payload-Anti-Joins und ein Filter fuer offene Fehler
+der drei unterstuetzten Datasets. Die Health-View bleibt unveraendert.
+
+Ein lesender Live-A/B-Vergleich in derselben Repeatable-Read-Transaktion
+ergab identische Werte fuer alle fuenf Kennzahlen. Der bisherige Pfad brauchte
+9,513 Sekunden, der direkte Pfad 5,108 Sekunden. Diese Reihenfolge kann den
+zweiten Abruf durch Cache-Erwaermung beguenstigen. Ein separater direkter
+EXPLAIN-ANALYZE-Lauf brauchte 4,881 Sekunden. Die entfernten Scan-Zweige sind
+im Plan nachgewiesen; die weitere Abnahme muss erneut den vollstaendigen
+HTTP-Abruf unter gleichzeitigem Story-Lauf pruefen. Das Zeitbudget bleibt
+45 Sekunden, die zaehlerische Bedeutung und der REST-Vertrag bleiben gleich.
+
+Die gezielte Regression umfasst 20 erfolgreiche Statistik-Unit-/H2-Tests,
+darunter Leer- und Mischdaten gegen die echte V19-View, sowie einen
+PostgreSQL-HTTP-Test mit vollstaendigem 24h-Report (HTTP 200 in 6,158 Sekunden).
+Die historische Messfixture verwendet nun echte Basistabellen statt eines
+vorgegebenen Health-Zaehlwerts. Diese lokale Regression ersetzt weiterhin
+keine Live-Messung bei gleichzeitig laufender Publikation.

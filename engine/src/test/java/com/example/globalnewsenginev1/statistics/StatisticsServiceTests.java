@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -27,7 +29,15 @@ class StatisticsServiceTests {
         source.setURL("jdbc:h2:mem:statistics-" + System.nanoTime() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         jdbc = new JdbcTemplate(source);
         jdbc.execute("CREATE TABLE articles(id BIGINT, domain TEXT, created_at TIMESTAMP WITH TIME ZONE)");
-        jdbc.execute("CREATE TABLE gdelt_pipeline_health_view(domain_rows BIGINT, pending_payload_rows BIGINT, open_processing_errors BIGINT)");
+        for (String dataset : new String[]{"event", "mention", "gkg"}) {
+            jdbc.execute("CREATE TABLE gdelt_" + dataset + "_payloads(id BIGINT PRIMARY KEY)");
+        }
+        for (String dataset : new String[]{"events", "mentions", "gkg"}) {
+            jdbc.execute("CREATE TABLE gdelt_" + dataset + "(id BIGINT PRIMARY KEY)");
+        }
+        jdbc.execute("CREATE TABLE gdelt_processing_errors(dataset_type TEXT, resolved_at TIMESTAMP WITH TIME ZONE)");
+        new ResourceDatabasePopulator(new ClassPathResource("db/migration/V19__create_gdelt_pipeline_health_view.sql"))
+                .execute(source);
         jdbc.execute("CREATE TABLE story_clustering_versions(id BIGINT, version_key TEXT, status TEXT)");
         jdbc.execute("CREATE TABLE stories(id BIGINT, clustering_version_id BIGINT, state TEXT, member_count INTEGER)");
         jdbc.execute("CREATE TABLE story_memberships(story_id BIGINT, clustering_version_id BIGINT, article_id BIGINT, current_marker SMALLINT)");
@@ -48,11 +58,52 @@ class StatisticsServiceTests {
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void inventoryMatchesTheRealHealthViewWithEmptyAndMixedData(boolean populated) {
+        if (populated) {
+            jdbc.update("INSERT INTO articles VALUES (1, 'one.test', ?), (2, 'one.test', ?), (3, 'two.test', ?), (4, NULL, ?)",
+                    NOW, NOW, NOW, NOW);
+            // Matches, ID gaps, and retained domain rows whose payload has already been removed.
+            jdbc.update("INSERT INTO gdelt_events VALUES (1), (3)");
+            jdbc.update("INSERT INTO gdelt_event_payloads VALUES (1), (2)");
+            jdbc.update("INSERT INTO gdelt_mentions VALUES (4)");
+            jdbc.update("INSERT INTO gdelt_mention_payloads VALUES (4), (6), (8)");
+            jdbc.update("INSERT INTO gdelt_gkg VALUES (9)");
+            jdbc.update("INSERT INTO gdelt_gkg_payloads VALUES (10)");
+            jdbc.update("""
+                    INSERT INTO gdelt_processing_errors VALUES
+                    ('EVENTS', NULL), ('MENTIONS', NULL), ('GKG', NULL), ('EVENTS', ?), ('OTHER', NULL)
+                    """, NOW);
+        }
+        var reference = jdbc.queryForMap("""
+                SELECT (SELECT COUNT(*) FROM articles) AS articles,
+                       (SELECT COUNT(DISTINCT domain) FROM articles) AS sources,
+                       COALESCE(SUM(domain_rows), 0) AS signals,
+                       COALESCE(SUM(pending_payload_rows), 0) AS pending,
+                       COALESCE(SUM(open_processing_errors), 0) AS errors
+                FROM gdelt_pipeline_health_view
+                """);
+        var report = service.report(null, null);
+        for (var entry : java.util.Map.of("articles", "articles", "sources", "sources", "signals", "signals",
+                "pendingPayloads", "pending", "processingErrors", "errors").entrySet()) {
+            assertValue(report, entry.getKey(), ((Number) reference.get(entry.getValue())).doubleValue());
+        }
+        assertValue(report, "articles", populated ? 4 : 0);
+        assertValue(report, "sources", populated ? 2 : 0);
+        assertValue(report, "signals", populated ? 4 : 0);
+        assertValue(report, "pendingPayloads", populated ? 4 : 0);
+        assertValue(report, "processingErrors", populated ? 3 : 0);
+    }
+
     @Test
     void countsCurrentInventoryAndPeriodWorkWithoutMixingVersionsOrBoundaryTimes() {
         jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible', 'ACTIVE'), (2, 'other', 'SHADOW')");
         jdbc.update("INSERT INTO articles VALUES (1, 'one.test', '2026-11-17T12:00:00Z'), (2, 'one.test', '2026-11-18T11:00:00Z'), (3, 'two.test', '2026-11-18T12:00:00Z')");
-        jdbc.update("INSERT INTO gdelt_pipeline_health_view VALUES (10, 3, 2), (20, 0, 1)");
+        jdbc.update("INSERT INTO gdelt_events SELECT X FROM SYSTEM_RANGE(1, 10)");
+        jdbc.update("INSERT INTO gdelt_mentions SELECT X FROM SYSTEM_RANGE(1, 20)");
+        jdbc.update("INSERT INTO gdelt_event_payloads VALUES (101), (102), (103)");
+        jdbc.update("INSERT INTO gdelt_processing_errors VALUES ('EVENTS', NULL), ('EVENTS', NULL), ('MENTIONS', NULL)");
         jdbc.update("INSERT INTO stories VALUES (1, 1, 'ACTIVE', 1), (2, 1, 'CLOSED', 3), (3, 1, 'ACTIVE', 8), (4, 1, 'ACTIVE', 30), (5, 1, 'SUPERSEDED', 1), (6, 2, 'ACTIVE', 1)");
         jdbc.update("INSERT INTO story_locations VALUES (1, 1, 'GM'), (2, 1, 'GM'), (3, 1, 'FR'), (3, 2, 'US'), (5, 1, 'UK'), (6, 1, 'IT')");
         jdbc.update("INSERT INTO story_memberships VALUES (1, 1, 1, 1), (2, 1, 2, 1), (5, 1, 3, 1), (6, 2, 3, 1), (2, 1, 3, NULL)");
