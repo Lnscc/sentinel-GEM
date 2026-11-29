@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class StorySnapshotRetentionScalePostgresIT {
     private static final int INPUTS = Integer.getInteger("it.retention.inputs", 107_000);
     private static final int BATCH_SIZE = Integer.getInteger("it.retention.batch-size", 5_000);
-    private static final int MAX_BATCHES = Integer.getInteger("it.retention.max-batches", 16);
+    private static final int MAX_BATCHES = Integer.getInteger("it.retention.max-batches", 32);
     private static final boolean NATIVE_VACUUM = Boolean.getBoolean("it.retention.native-vacuum");
     private static final String VERSION = "story-mvp-title-embedding-24h-v1.1.0";
     private static final Instant INITIAL = Instant.parse("2026-11-01T12:00:00Z");

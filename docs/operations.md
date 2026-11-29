@@ -243,9 +243,10 @@ Snapshots je Version. Freigabe-, Backfill- und Reprocessing-Snapshots, laufende 
 ein eventueller Bereinigungsrueckstand kommen hinzu.
 
 Der Job startet nach zwei Minuten und wartet eine Minute zwischen Durchlaeufen.
-Standardmaessig verarbeitet er hoechstens 16 Transaktionen je Durchlauf und entfernt
-pro Transaktion bis zu 5.000 Zeilen je Tabelle. Die maximale Zeilenzahl je Poll
-bleibt damit bei 80.000 je Tabelle. Das Log meldet Snapshot-ID und die
+Standardmaessig verarbeitet er hoechstens 32 Transaktionen je Durchlauf und entfernt
+pro Transaktion bis zu 5.000 Zeilen je Tabelle, maximal 160.000 je Tabelle und Poll.
+Das hoehere Pollbudget schafft Aufholreserve; die vorherigen 80.000 Zeilen lagen
+im Livebetrieb nur noch knapp ueber dem Neuzugang. Das Log meldet Snapshot-ID und die
 entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Auch die atomare Archivvorbereitung
 unterliegt Zeitgrenzen; sie schreibt keine teilweise sichtbare Artikelstatistik.
 Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
@@ -273,8 +274,9 @@ gesamten aktuellen Batch einschliesslich einer neu angelegten Archivzeile zuruec
 Der naechste Poll setzt am letzten erfolgreich committeten Batch fort; ein
 Prozessneustart braucht keinen zusaetzlichen Fortschrittsstand. Bei Zeitueberschreitung
 meldet der Job `yielded`, gibt die Versionssperre frei und bearbeitet diese Version
-erst im naechsten Poll weiter. 16 Batchversuche mit je fuenf Sekunden begrenzen
-die Bereinigungsarbeit eines Polls; auch abgebrochene Versuche zaehlen, andere
+erst im naechsten Poll weiter. 32 Batchversuche mit je fuenf Sekunden begrenzen
+die Bereinigungsarbeit eines Polls auf maximal 160 Sekunden bei den Standardwerten.
+Auch abgebrochene Versuche zaehlen, andere
 Versionen teilen dieses Batchbudget. Leere Versionen werden nur kurz geprueft.
 Wiederholte Timeouts sind kein erfolgreicher Abbau: Rueckstand und Archivkosten
 pruefen, bei langsamen Loeschungen die Batchgroesse senken. Die Archivvorbereitung
