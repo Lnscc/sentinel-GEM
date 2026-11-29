@@ -260,8 +260,14 @@ auf `0.01`, damit geloeschte Versionen frueher normale Wartung ausloesen.
 V42 setzt fuer `story_article_inputs` den
 `autovacuum_vacuum_insert_scale_factor` auf `0.01`. Das unterstuetzt die zeitnahe
 Pflege der Sichtbarkeitskarte fuer heapfreie Zugriffe ueber V40.
-Beide Overrides gelten nur fuer die jeweilige Tabelle. Globale Einstellungen,
-Basisschwellen, Analyze-Parameter und Vacuum-Kostenlimits bleiben unveraendert.
+V43 setzt ausschliesslich fuer `story_snapshot_members` das native
+`autovacuum_vacuum_cost_limit` auf `50` und den `autovacuum_vacuum_cost_delay`
+auf `10` Millisekunden. Diese Kostensteuerung drosselt die automatische Wartung;
+sie ist kein harter I/O-Deckel und kann deren Laufzeit verlaengern. Ihre Wirkung
+auf I/O-Konkurrenz, API-Laufzeiten und Bereinigungsrueckstand muss beobachtet werden.
+Alle Overrides gelten nur fuer die jeweilige Tabelle. Globale Einstellungen,
+Basisschwellen und Analyze-Parameter bleiben unveraendert, ebenso die
+Retentionsbatches von 5.000 Zeilen mit maximal 32 Batches und deren Zeitgrenzen.
 Der Job muss trotzdem mehr Mitglieder verdichten als neu hinzukommen;
 die Wartungseinstellung ersetzt keinen Durchsatznachweis.
 

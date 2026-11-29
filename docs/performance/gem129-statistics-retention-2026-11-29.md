@@ -200,3 +200,30 @@ PostgreSQL-HTTP-Test mit vollstaendigem 24h-Report (HTTP 200 in 6,158 Sekunden).
 Die historische Messfixture verwendet nun echte Basistabellen statt eines
 vorgegebenen Health-Zaehlwerts. Diese lokale Regression ersetzt weiterhin
 keine Live-Messung bei gleichzeitig laufender Publikation.
+
+## I/O-Reserve fuer native Bereinigung
+
+Auch der kleinere Inventory-Pfad erreichte beim ersten parallelen Abruf nach
+dem Rollout noch das Gesamtbudget. Weitere vollstaendige Messungen ergaben
+HTTP 200 in 23,097 Sekunden waehrend einer Publikation und 23,602 Sekunden
+waehrend des Metadatenladens. Der erste Docker-Exec-Sampler hatte eine
+24-Sekunden-Luecke und kann diese keinem einzelnen SQL-Statement zuordnen;
+die Folgeprofile verwenden eine persistente psql-Sitzung mit Halbsekundentakt.
+
+Waehrend einer spaeteren Snapshot-Kopie und nativer Member-Bereinigung zeigte
+vmstat dagegen erneut 84 bis 92 Prozent I/O-Wartezeit. V43 gibt ausschliesslich
+dem Member-Autovacuum ein Kostenlimit von 50 und eine Verzoegerung von 10 ms.
+Das ist ein natives Kostenbudget, kein garantierter IOPS- oder Bandbreitendeckel.
+[PostgreSQL 17: Autovacuum-Kosten](https://www.postgresql.org/docs/17/runtime-config-autovacuum.html).
+Der Ein-Prozent-Trigger, die Input-Wartung, die Transaktions-/Statementlimits,
+die 32 kleinen Retention-Batches und die Containerbudgets bleiben gleich.
+
+Der alte Worker war beim Setzen bereits beendet; der unmittelbare Rueckgang
+der Wartezeit ist daher kein Wirkungsnachweis. Ein nachfolgender Worker begann
+um 20:39:10 UTC und beendete sich regulaer um 20:40:35 UTC. Waehrend dieses
+Workers lieferte der normale 24h-Report alle 31 Kennzahlen in 20,655 Sekunden;
+die anschliessenden vmstat-Stichproben zeigten zwei und fuenf Prozent I/O-Wartezeit.
+Der Autovacuum-Zaehler stieg auf 69. Die Member-Heap-/Indexdateien blieben im
+beobachteten Fenster stabil; weitere normale Publikationen und physische
+Wiederverwendung werden separat beobachtet. Die einzelne erfolgreiche Runde
+beweist weder ein allgemeines Latenzmaximum noch ein dauerhaftes Speicherplateau.
