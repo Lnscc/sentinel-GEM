@@ -140,9 +140,9 @@ CPU-Cgroup-Limit. Der Rohbericht liegt unter
 
 ## Reserve im Pollbudget
 
-Die anschliessende Live-Pruefung zeigte nur noch knappe Reserve des 80k-Budgets
-gegenueber neu geschriebenen Vollkopien. Die Obergrenze steigt deshalb auf
-32 unveraendert kleine Batches. Die native Schemamessung fuehrte bereits
+Die anschliessende Live-Pruefung bestaetigt wieder Nettoabbau der Historie.
+Fuer mehr Aufholreserve bei vorhandener Althistorie und wachsenden Vollkopien
+steigt die Obergrenze auf 32 unveraendert kleine Batches. Die native Schemamessung fuehrte bereits
 45 Batches ohne Wartepausen zwischen den simulierten Polls hintereinander aus;
 sie stuetzt den groesseren Burst, ersetzt dessen Live-Nachpruefung aber nicht.
 Die maximale Pollzeit steigt von 80 auf 160 Sekunden bei den Standardwerten.

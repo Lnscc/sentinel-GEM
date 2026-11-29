@@ -245,8 +245,8 @@ ein eventueller Bereinigungsrueckstand kommen hinzu.
 Der Job startet nach zwei Minuten und wartet eine Minute zwischen Durchlaeufen.
 Standardmaessig verarbeitet er hoechstens 32 Transaktionen je Durchlauf und entfernt
 pro Transaktion bis zu 5.000 Zeilen je Tabelle, maximal 160.000 je Tabelle und Poll.
-Das hoehere Pollbudget schafft Aufholreserve; die vorherigen 80.000 Zeilen lagen
-im Livebetrieb nur noch knapp ueber dem Neuzugang. Das Log meldet Snapshot-ID und die
+Das hoehere Pollbudget schafft mehr Aufholreserve fuer vorhandene Althistorie
+und wachsende Vollkopien. Das Log meldet Snapshot-ID und die
 entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Auch die atomare Archivvorbereitung
 unterliegt Zeitgrenzen; sie schreibt keine teilweise sichtbare Artikelstatistik.
 Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
