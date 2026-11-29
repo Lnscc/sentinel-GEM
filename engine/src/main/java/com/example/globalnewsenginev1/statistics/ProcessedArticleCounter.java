@@ -2,6 +2,7 @@ package com.example.globalnewsenginev1.statistics;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
+import org.springframework.jdbc.support.SqlArrayValue;
 
 import java.sql.Array;
 import java.sql.Timestamp;
@@ -21,16 +22,19 @@ final class ProcessedArticleCounter {
                   AND NOT EXISTS (SELECT 1 FROM story_snapshot_retention archive
                                   WHERE archive.snapshot_id = run.snapshot_id)
                 """, Long.class, version, from, to);
-        for (long snapshot : liveSnapshots) {
+        if (!liveSnapshots.isEmpty()) {
             StatisticsQueryBudget.checkCurrent();
+            // Snapshot IDs pin the version through composite foreign keys. Deduplicate before
+            // joining inputs so overlapping live snapshots do not reread the same input metadata.
             jdbc.query("""
-                    SELECT input.article_id FROM story_snapshot_members member
+                    SELECT input.article_id
+                    FROM (SELECT DISTINCT article_input_id FROM story_snapshot_members
+                          WHERE snapshot_id = ANY (?)) member
                     JOIN story_article_inputs input ON input.id = member.article_input_id
-                    WHERE member.snapshot_id = ? AND member.clustering_version_id = ?
                     """, (RowCallbackHandler) row -> {
                         StatisticsQueryBudget.checkCurrent();
                         articles.add(row.getLong(1));
-                    }, snapshot, version);
+                    }, new SqlArrayValue("bigint", liveSnapshots.toArray()));
         }
         var snapshots = jdbc.queryForList("""
                 SELECT archive.snapshot_id

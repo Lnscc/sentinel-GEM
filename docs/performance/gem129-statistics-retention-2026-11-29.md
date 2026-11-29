@@ -1,0 +1,137 @@
+# GEM-129: Statistik und Snapshot-Aufbewahrung
+
+Die Statistik las die Artikelzuordnung fuer jeden unverdichteten Snapshot erneut.
+Bei ueberlappenden Snapshots wird nun zuerst die Menge der Eingabe-IDs vereinigt
+und anschliessend einmal auf Artikel abgebildet. Versions-, Zeit- und
+Archivgrenzen sowie das 45-Sekunden-Gesamtbudget bleiben unveraendert.
+
+Die Aufbewahrung beruecksichtigt jetzt auch alte einzelne FAILED-/DISCARDED-
+INCREMENTAL-Laeufe ohne Publish-Commit, sobald eine hoehere Watermark derselben
+Version erfolgreich publiziert wurde. Aktuelle Retries, laufende Jobs, gemeinsam
+genutzte Snapshots, Backfill, Reprocessing und Freigabebelege bleiben geschuetzt.
+Teilarchive werden zuerst abgeschlossen; danach haben erfolgreiche Publikationen
+Vorrang. Bereits begonnene Archive werden nicht erneut als Retry verwendet.
+
+Die Batch-Loeschung adressiert ausgewaehlte Tupel innerhalb desselben Statements
+per `ctid`. Damit entfaellt der erneute Scan des gesamten verbleibenden
+Snapshot-Heaps je Batch. Auswahlfilter, Trigger, Fremdschluessel, Versions-Lock,
+2-/5-Sekunden-Limits bleiben wirksam. Das kleinere Transaktionsquantum von
+5.000 Zeilen und 16 Batches je Poll erhaelt maximal 80.000 Zeilen je Tabelle
+und Poll. Es verspricht keine feste Zahl von Polls je Publikationsintervall.
+
+## Isolierte Statistik- und Archivmessung
+
+Synthetische PostgreSQL-17.12-Datenbank mit 26,85 Millionen breiten Mitgliedern,
+zehn neuen ueberlappenden Live-Snapshots und archivierter Historie. Java wurde auf
+1,25 CPU / 2.048 MiB mit 1.536 MiB Heap, PostgreSQL auf 0,75 CPU / 1.152 MiB
+begrenzt; kein zusaetzlicher Containerswap.
+
+Alle Counter-Laeufe lieferten exakt 228.064 verarbeitete Artikel:
+
+| Counter | Laufzeiten in Sekunden |
+|---|---|
+| Vorher | 8,640 / 6,296 |
+| Vereinigung vor Artikelzuordnung | 6,330 / 4,828 / 4,665 |
+| Zusaetzlich Index V40 | 6,122 / 4,893 |
+
+Der Index liefert hier keinen zusaetzlichen Statistikgewinn ausserhalb des
+Messrauschens. Bei der vollstaendigen Archivvorbereitung mit 223.564 Artikeln
+und 725 geprueften Paarbelegen sinken die Inputzugriffe dagegen von 12.403 auf
+860 Bloecke, ohne Heap-Fetches. Die Laufzeit sinkt von 211–219 auf 125–147 ms.
+Ein separater Lauf mit dem regulaeren Zwei-Sekunden-Limit benoetigt 125 ms;
+das entsprechende FAILED-Archiv 105 ms. V40 ergaenzt dafuer ausschliesslich
+einen PostgreSQL-Index auf `story_article_inputs (id) INCLUDE (article_id)`.
+
+Diese Messung reproduziert den vollstaendigen Live-Timeout nicht. Die lokale
+FAILED-Historie ist UNLOGGED, der Inputheap umfasst 168 statt 145 MB, und
+Payload-TOAST-Inhalte fehlen. Die echte Health-View ist vorhanden, verwendet
+lokal jedoch einen anderen Plan, der die unveraenderte 64-MiB-Shared-Memory-
+Grenze ueberschreitet. Der komplette lokale HTTP-Vergleich ist dadurch blockiert;
+die Counterwerte sind keine zugesicherten API-Antwortzeiten. Der vollstaendige
+Endpunkt muss nach dem Deployment unter realer Last erneut geprueft werden.
+
+Die Aufbewahrung gibt geloeschte Seiten zur Wiederverwendung nach normalem
+VACUUM frei. Sie verkleinert bestehende Tabellen- und Indexdateien nicht sofort.
+Ein physisches Groessenplateau ist durch die Counter-/Archivmessung nicht belegt.
+Grundlagen: [PostgreSQL 17: Routine Vacuuming](https://www.postgresql.org/docs/17/routine-vacuuming.html).
+
+## Bereinigung im vollstaendigen Schema
+
+Der bestehende opt-in `StorySnapshotRetentionScalePostgresIT` wurde mit
+223.564 Ausgangseingaben und acht echten inkrementellen Publikationen ausgefuehrt.
+PostgreSQL war auf 0,75 CPU / 1.152 MiB ohne zusaetzlichen Swap begrenzt.
+Die Test-JVM lief auf dem Host mit 1.536 MiB Heap und ActiveProcessorCount=2;
+das ist kein CPU- oder Gesamt-RAM-Cgroup-Limit fuer Java.
+
+Mit 10.000 Zeilen je Batch trat trotz gezielter Tupelloeschung im zweiten
+Bereinigungszyklus ein Zwei-Sekunden-Timeout innerhalb einer echten
+Fremdschluesselpruefung auf. Der Batch wurde korrekt zurueckgerollt.
+
+Mit 5.000 Zeilen je Batch bestanden alle acht Publikationen und fuenf
+vollstaendigen historischen Verdichtungen. Jede benoetigte 45 erfolgreiche
+Batches, entsprechend drei simulierten 16er-Polls. Der groesste Batch dauerte
+1.680 ms einschliesslich Transaktion und Commit, die groesste Archivvorbereitung
+316 ms. Alle 878 parallelen API-Proben lieferten HTTP 200. Nach jedem Zyklus
+blieb kein bereinigungsfaehiger Rueckstand; exakte Statistikmengen, aktuelle
+Mitgliedschaften und geschuetzte Evidenz blieben erhalten. Endbestand:
+902.452 Mitglieder, 8.051 Paarbelege, fuenf abgeschlossene Archive.
+
+Die lokale A/B-Loeschprobe liefert keinen belastbaren Geschwindigkeitsgewinn
+ausserhalb des Messrauschens. Sie verwendet einen anderen Ausgangsplan als die
+live beobachtete Hash-Semi-Join-Variante. Die gezielte Tupelloeschung vermeidet
+dort den zusaetzlichen vollstaendigen Target-Scan; sie ersetzt keine ausreichend
+kleinen Transaktionen fuer die unveraenderten Fremdschluesselpruefungen.
+
+Diese Fixture erlaubt 1.100 geaenderte Eingaben, damit ihre 1.012 Aenderungen je
+Zyklus vollstaendig verarbeitet werden. Das ist eine Retentionspruefung, kein
+Nachweis des produktiven 500er-Aenderungslimits oder von dessen Laufzeit.
+Das Mindestalter ist null, der Schutz der letzten drei Publikationen bleibt
+aktiv. Fuenf Poll-Budgets werden ohne Wartepausen simuliert; die gemeinsame
+Schedulerwarteschlange und das reale 30-Minuten-Fenster werden nicht nachgebildet.
+Normales VACUUM (ANALYZE) nach jedem Zyklus gehoert zu dieser ersten Messung.
+
+## Automatische Wartung ohne zyklisches manuelles VACUUM
+
+Eine zweite opt-in Ausfuehrung desselben 223k-Tests verzichtet nach der
+Ausgangsvorbereitung auf manuelles VACUUM. Ausschliesslich fuer die Membertabelle
+gilt `autovacuum_vacuum_scale_factor=0.01`. Die kleine Fixture normalisiert ihre
+Loeschschwelle mit einem Test-Threshold von 270.000 auf ungefaehr 280.000 Versionen.
+Ein Test-Insertthreshold von 5,5 Millionen verhindert einen verfruehten
+insertbedingten Autovacuum in der kleinen Tabelle. Diese beiden Thresholds gelten
+nur im isolierten Testschema, nicht in V41. Globale Kostenlimits und echte
+Autovacuum-Warteintervalle bleiben erhalten; Inputs-/Analyze-Policies bleiben
+unveraendert.
+
+Alle acht Publikationen und fuenf Verdichtungen bestanden mit exakten
+Historienmengen und ohne bereinigungsfaehigen Rueckstand. Zwei automatische
+Member-Vacuums wurden tatsaechlich abgeschlossen; alle 834 API-Proben lieferten
+HTTP 200. Der groesste Batch dauerte 1.509 ms, die groesste Archivvorbereitung
+712 ms. Bei 1.796.736 neu eingefuegten Mitgliedern wuchs der Heap um 352.755.712
+Byte gegenueber rechnerisch 525.664.254 Byte ohne Wiederverwendung. Damit wurden
+164,9 MiB beziehungsweise 32,9 Prozent dieses Copy-Wachstums vermieden.
+
+V41 uebernimmt ausschliesslich den Member-Deletefaktor von einem Prozent.
+Die Messung belegt native Wartung und Wiederverwendung unter diesen Bedingungen,
+kein physisches Indexplateau. Die kleinere Fixture bildet insbesondere die
+Produktions-Indexgroesse und deren Wartungs-I/O nicht identisch ab. Laufzeiten,
+Wartungsfortschritt und Netto-Bereinigung muessen daher zusaetzlich live unter
+den bestehenden Ressourcenlimits geprueft werden.
+
+Reproduktion aus `engine` gegen die dedizierte lokale pgvector-Testdatenbank:
+
+```powershell
+.\mvnw.cmd -B '-Dit.test=StorySnapshotRetentionScalePostgresIT' `
+  '-Dit.retention.scale=true' '-Dit.retention.inputs=223564' `
+  '-Dit.retention.batch-size=5000' '-Dit.retention.max-batches=16' `
+  '-Dit.retention.native-vacuum=true' `
+  '-Dit.postgres.jdbc-url=jdbc:postgresql://localhost:55429/gne' `
+  '-Dit.postgres.username=gne' '-Dit.postgres.password=gne' `
+  '-DargLine=-Xmx1536m -XX:ActiveProcessorCount=2' `
+  test-compile failsafe:integration-test failsafe:verify
+```
+
+Nur explizit angegebene isolierte Loopback-Ports sind zugelassen; der Test
+erstellt und entfernt sein eigenes UUID-Schema. Die JDBC-Zugangsdaten muessen
+zur eigenen Wegwerf-Testdatenbank passen. Die JVM in diesem Aufruf hat kein
+CPU-Cgroup-Limit. Der Rohbericht liegt unter
+`engine/target/gem129-retention-native-223564.json`.
