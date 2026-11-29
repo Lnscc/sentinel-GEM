@@ -37,6 +37,9 @@ public class StorySnapshotService {
     private final StorySnapshotMetrics metrics;
     private final StoryPublisher publisher;
 
+    @Value("${stories.snapshots.incremental.max-changed-articles:1000}")
+    private int maxChangedArticles = 1000;
+
     @Autowired(required = false)
     private StoryHnswShadowService hnswShadow;
 
@@ -151,8 +154,10 @@ public class StorySnapshotService {
             Optional<StorySnapshotRepository.RetrySnapshot> retry =
                     repository.findRetryableSnapshot(
                             version.id(), mode, now, claimTimeout);
-            List<StorySnapshotRepository.SnapshotInput> inputs =
-                    repository.findSnapshotInputs(version.id(), watermark);
+            // Freeze deferred replacements at their published input, including historical title changes.
+            List<StorySnapshotRepository.SnapshotInput> inputs = mode == RunMode.INCREMENTAL
+                    ? repository.findIncrementalSnapshotInputs(version.id(), watermark, maxChangedArticles)
+                    : repository.findSnapshotInputs(version.id(), watermark);
             retry = retry.filter(candidate -> candidate.snapshot().inputHash().equals(
                     StorySnapshotCanonicalizer.snapshotInputHash(
                             version.key(), candidate.snapshot().watermark(), inputs)));

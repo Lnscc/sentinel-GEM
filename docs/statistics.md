@@ -74,6 +74,12 @@ ist es für diesen Snapshot maßgeblich, auch während einer teilweise abgeschlo
 Kompaktierung. Archive werden einzeln eingelesen; die Datenbank muss ihre Arrays
 nicht mehr mit einer Fensterfunktion in sämtliche historischen Mitgliedszeilen auflösen.
 
+Auch fuer noch nicht archivierte Snapshots werden zuerst nur die erfolgreichen
+Snapshot-IDs der sichtbaren Version im angefragten Zeitraum bestimmt. Anschliessend
+werden deren Mitglieder je Snapshot ueber dessen Index gelesen. So fuehren viele
+fehlgeschlagene oder zeitlich ausgeschlossene Snapshots nicht zu einem Vollscan
+der gesamten Mitgliederhistorie. Das gemeinsame Zeitbudget bleibt wirksam.
+
 Tokenverbrauch stammt aus `usage.total_tokens` der Embedding-Antwort und wird
 einmal je Provider-Antwort erfasst, auch bei Batch-Aufrufen. Erfassung beginnt
 mit diesem Softwarestand und der jeweiligen Engine-Instanz; es gibt keine

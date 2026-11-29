@@ -282,6 +282,68 @@ class StorySnapshotServicePostgresIT {
     }
 
     @Test
+    void incrementalBatchesDeferHistoricalReplacementsWithTheirPublishedFrozenInputs() {
+        activateIncrementalVersion();
+        Instant first = effectiveAt.minus(Duration.ofDays(100));
+        insertReadyInput(VERSION_24_ELIGIBILITY, "a", vector(1, 0), first.plusSeconds(3600), null);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "b", vector(1, 0), first, null);
+        assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        long oldB = currentInput(VERSION_24_ELIGIBILITY, "b");
+        var membershipB = jdbc.queryForMap(
+                "SELECT * FROM story_memberships WHERE article_ref = ? AND current_marker = 1", ref("b"));
+        advance(Duration.ofMinutes(5));
+        jdbc.update("UPDATE story_article_inputs SET current_marker = NULL, superseded_at = ? WHERE article_ref IN (?, ?)",
+                OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC), ref("a"), ref("b"));
+        insertReadyInput(VERSION_24_ELIGIBILITY, "a", vector(0, 1), first.plusSeconds(3600), "changed");
+        insertReadyInput(VERSION_24_ELIGIBILITY, "b", vector(0, 1), first, "changed");
+        jdbc.update("UPDATE story_article_inputs SET normalized_title = 'Later mutable title' WHERE id = ?", oldB);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "c", vector(0, 1), first.plus(Duration.ofHours(24)), null);
+        seedLocation("c", "Hamburg", "GM", "GM04", 53.55, 10.0, 90);
+        var service = service();
+        ReflectionTestUtils.setField(service, "maxChangedArticles", 1);
+
+        assertThat(service.processIncremental(1).succeededVersions()).isOne();
+        long firstBatch = jdbc.queryForObject("SELECT MAX(id) FROM story_snapshots", Long.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_members WHERE snapshot_id = ?",
+                Integer.class, firstBatch)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT article_input_id FROM story_snapshot_members WHERE snapshot_id = ? AND article_ref = ?",
+                Long.class, firstBatch, ref("b"))).isEqualTo(oldB);
+        assertThat(jdbc.queryForObject("SELECT normalized_title FROM story_snapshot_members WHERE snapshot_id = ? AND article_ref = ?",
+                String.class, firstBatch, ref("b"))).isEqualTo("Title b");
+        assertThat(jdbc.queryForMap("SELECT * FROM story_memberships WHERE article_ref = ? AND current_marker = 1",
+                ref("b"))).isEqualTo(membershipB);
+        assertThat(jdbc.queryForObject("SELECT candidate_count FROM story_processing_runs ORDER BY id DESC LIMIT 1",
+                Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_memberships WHERE article_ref = ? AND current_marker = 1",
+                Integer.class, ref("c"))).isOne();
+
+        advance(Duration.ofMinutes(1));
+        assertThat(service.processIncremental(1).succeededVersions()).isOne();
+        assertThat(story("a")).isEqualTo(story("c"));
+        assertThat(jdbc.queryForObject("SELECT article_input_fingerprint FROM story_memberships WHERE article_ref = ? AND current_marker = 1",
+                String.class, ref("b"))).isEqualTo(membershipB.get("article_input_fingerprint"));
+        advance(Duration.ofMinutes(1));
+        assertThat(service.processIncremental(1).succeededVersions()).isOne();
+        assertThat(story("c")).isEqualTo(story("a"));
+        assertThat(jdbc.queryForObject("SELECT candidate_count FROM story_processing_runs ORDER BY id DESC LIMIT 1",
+                Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_locations WHERE name = 'Hamburg'",
+                Integer.class)).isPositive();
+        assertThat(service.processIncremental(1).reusedVersions()).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_memberships WHERE current_marker = 1",
+                Integer.class)).isEqualTo(3);
+    }
+
+    @Test
+    void incrementalBatchLimitMustBePositive() {
+        activateIncrementalVersion();
+        var service = service();
+        ReflectionTestUtils.setField(service, "maxChangedArticles", 0);
+        assertThat(service.processIncremental(1).failedVersions()).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshots", Integer.class)).isZero();
+    }
+
+    @Test
     void compactsOnlyHistoricalIncrementalEvidenceAndKeepsExactStatistics() {
         jdbc.update("""
                 UPDATE story_clustering_versions SET status = 'ACTIVE', updated_at = CURRENT_TIMESTAMP
@@ -667,6 +729,40 @@ class StorySnapshotServicePostgresIT {
                 SELECT COUNT(*) FROM (SELECT article_ref FROM story_memberships
                     WHERE current_marker = 1 GROUP BY article_ref HAVING COUNT(*) > 1) duplicates
                 """, Integer.class)).isZero();
+    }
+
+    @Test
+    void closesOnlyStaleStoriesWithoutRecentMemberEvidenceOutsideThePublicationScope() {
+        activateIncrementalVersion();
+        insertReadyInput(VERSION_24_ELIGIBILITY, "a", vector(1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "b", vector(0, 1), effectiveAt, null);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "c", vector(-1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "d", vector(0, -1), effectiveAt, null);
+        assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        advance(Duration.ofDays(4));
+        var now = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        jdbc.update("UPDATE story_article_inputs SET created_at = ? WHERE article_ref = ?", now, ref("b"));
+        jdbc.update("UPDATE stories SET updated_at = ? WHERE id = ?", now, story("d"));
+        var snapshot = jdbc.queryForObject("""
+                SELECT id, clustering_version_id, snapshot_key, snapshot_input_hash FROM story_snapshots
+                ORDER BY id DESC LIMIT 1
+                """, (row, index) -> new StorySnapshotRepository.Snapshot(row.getLong("id"),
+                row.getLong("clustering_version_id"), row.getString("snapshot_key"), clock.instant(),
+                row.getString("snapshot_input_hash"), false));
+        var run = jdbc.queryForObject("SELECT id, fencing_token FROM story_processing_runs ORDER BY id DESC LIMIT 1",
+                (row, index) -> new StorySnapshotRepository.RunClaim(row.getLong("id"), row.getLong("fencing_token")));
+        var counts = new java.util.HashMap<String, Long>();
+
+        ReflectionTestUtils.invokeMethod(publisher(), "closeUnchangedStories", snapshot, run,
+                clock.instant(), Set.of(story("c")), counts);
+
+        assertThat(jdbc.queryForObject("SELECT state FROM stories WHERE id = ?", String.class, story("a")))
+                .isEqualTo("CLOSED");
+        for (String suffix : List.of("b", "c", "d")) {
+            assertThat(jdbc.queryForObject("SELECT state FROM stories WHERE id = ?", String.class, story(suffix)))
+                    .isEqualTo("ACTIVE");
+        }
+        assertThat(counts).containsEntry("closed", 1L);
     }
 
     @Test
