@@ -65,12 +65,19 @@ public class StatisticsService {
         Period period = new Period(start, end);
         List<Metric> metrics = new ArrayList<>();
         Map<String, Object> stock = jdbc.queryForMap("""
-                SELECT (SELECT COUNT(*) FROM articles) AS articles,
-                       (SELECT COUNT(DISTINCT domain) FROM articles) AS sources,
-                       COALESCE(SUM(domain_rows), 0) AS signals,
-                       COALESCE(SUM(pending_payload_rows), 0) AS pending,
-                       COALESCE(SUM(open_processing_errors), 0) AS errors
-                FROM gdelt_pipeline_health_view
+                SELECT COUNT(*) AS articles, COUNT(DISTINCT domain) AS sources,
+                       (SELECT COUNT(*) FROM gdelt_events)
+                         + (SELECT COUNT(*) FROM gdelt_mentions)
+                         + (SELECT COUNT(*) FROM gdelt_gkg) AS signals,
+                       (SELECT COUNT(*) FROM gdelt_event_payloads payload
+                        WHERE NOT EXISTS (SELECT 1 FROM gdelt_events domain_row WHERE domain_row.id = payload.id))
+                         + (SELECT COUNT(*) FROM gdelt_mention_payloads payload
+                            WHERE NOT EXISTS (SELECT 1 FROM gdelt_mentions domain_row WHERE domain_row.id = payload.id))
+                         + (SELECT COUNT(*) FROM gdelt_gkg_payloads payload
+                            WHERE NOT EXISTS (SELECT 1 FROM gdelt_gkg domain_row WHERE domain_row.id = payload.id)) AS pending,
+                       (SELECT COUNT(*) FROM gdelt_processing_errors
+                        WHERE resolved_at IS NULL AND dataset_type IN ('EVENTS', 'MENTIONS', 'GKG')) AS errors
+                FROM articles
                 """);
         inventory(metrics, "articles", "inventory", "Artikel", value(stock, "articles"), "Artikel",
                 "Alle dauerhaft gespeicherten Artikel.", now, null);
