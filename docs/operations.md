@@ -255,10 +255,13 @@ Migration V40 ergaenzt unter PostgreSQL einen abdeckenden Index auf
 `story_article_inputs (id) INCLUDE (article_id)` fuer Archivierung und Statistik.
 Der Index wird beim Anwendungsstart transaktional aufgebaut; er aendert keine
 Artikeldaten und erhoeht keine Zeit- oder Speichergrenzen.
-V41 setzt ausschliesslich fuer `story_snapshot_members` den
-`autovacuum_vacuum_scale_factor` auf `0.01`. Geloeschte Versionen loesen die
-normale automatische Wartung damit frueher aus. Globale Einstellungen,
-Insert-/Analyze-Schwellen und Vacuum-Kostenlimits bleiben unveraendert.
+V41 setzt fuer `story_snapshot_members` den `autovacuum_vacuum_scale_factor`
+auf `0.01`, damit geloeschte Versionen frueher normale Wartung ausloesen.
+V42 setzt fuer `story_article_inputs` den
+`autovacuum_vacuum_insert_scale_factor` auf `0.01`. Das unterstuetzt die zeitnahe
+Pflege der Sichtbarkeitskarte fuer heapfreie Zugriffe ueber V40.
+Beide Overrides gelten nur fuer die jeweilige Tabelle. Globale Einstellungen,
+Basisschwellen, Analyze-Parameter und Vacuum-Kostenlimits bleiben unveraendert.
 Der Job muss trotzdem mehr Mitglieder verdichten als neu hinzukommen;
 die Wartungseinstellung ersetzt keinen Durchsatznachweis.
 
