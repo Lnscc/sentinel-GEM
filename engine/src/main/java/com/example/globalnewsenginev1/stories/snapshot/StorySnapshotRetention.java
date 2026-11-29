@@ -37,7 +37,7 @@ class StorySnapshotRetention {
             PlatformTransactionManager transactionManager,
             @Value("${stories.snapshots.retention.minimum-age:PT30M}") Duration minimumAge,
             @Value("${stories.snapshots.retention.batch-size:5000}") int batchSize,
-            @Value("${stories.snapshots.retention.max-batches-per-run:16}") int maxBatches,
+            @Value("${stories.snapshots.retention.max-batches-per-run:32}") int maxBatches,
             @Value("${stories.snapshots.retention.statement-timeout:PT2S}") Duration statementTimeout,
             @Value("${stories.snapshots.retention.lock-timeout:PT0.25S}") Duration lockTimeout,
             @Value("${stories.snapshots.retention.transaction-timeout:PT5S}") Duration transactionTimeout

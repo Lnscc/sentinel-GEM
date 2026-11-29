@@ -15,9 +15,11 @@ Vorrang. Bereits begonnene Archive werden nicht erneut als Retry verwendet.
 Die Batch-Loeschung adressiert ausgewaehlte Tupel innerhalb desselben Statements
 per `ctid`. Damit entfaellt der erneute Scan des gesamten verbleibenden
 Snapshot-Heaps je Batch. Auswahlfilter, Trigger, Fremdschluessel, Versions-Lock,
-2-/5-Sekunden-Limits bleiben wirksam. Das kleinere Transaktionsquantum von
-5.000 Zeilen und 16 Batches je Poll erhaelt maximal 80.000 Zeilen je Tabelle
-und Poll. Es verspricht keine feste Zahl von Polls je Publikationsintervall.
+2-/5-Sekunden-Limits bleiben wirksam. Das Transaktionsquantum betraegt
+5.000 Zeilen. Die folgenden Schemamessungen verwenden 16 Batches je Poll,
+also maximal 80.000 Zeilen je Tabelle und Poll. Fuer mehr Aufholreserve gilt
+inzwischen ein Standard von 32 Batches, also 160.000 Zeilen. Keine dieser
+Obergrenzen verspricht eine feste Zahl von Polls je Publikationsintervall.
 
 ## Isolierte Statistik- und Archivmessung
 
@@ -135,3 +137,14 @@ erstellt und entfernt sein eigenes UUID-Schema. Die JDBC-Zugangsdaten muessen
 zur eigenen Wegwerf-Testdatenbank passen. Die JVM in diesem Aufruf hat kein
 CPU-Cgroup-Limit. Der Rohbericht liegt unter
 `engine/target/gem129-retention-native-223564.json`.
+
+## Reserve im Pollbudget
+
+Die anschliessende Live-Pruefung bestaetigt wieder Nettoabbau der Historie.
+Fuer mehr Aufholreserve bei vorhandener Althistorie und wachsenden Vollkopien
+steigt die Obergrenze auf 32 unveraendert kleine Batches. Die native Schemamessung fuehrte bereits
+45 Batches ohne Wartepausen zwischen den simulierten Polls hintereinander aus;
+sie stuetzt den groesseren Burst, ersetzt dessen Live-Nachpruefung aber nicht.
+Die maximale Pollzeit steigt von 80 auf 160 Sekunden bei den Standardwerten.
+Laengere Polls koennen andere Jobs des gemeinsamen Schedulers verschieben;
+massgeblich bleiben tatsaechliche Loeschrate, Neuzugang und API-Antwortzeiten.
