@@ -148,3 +148,24 @@ sie stuetzt den groesseren Burst, ersetzt dessen Live-Nachpruefung aber nicht.
 Die maximale Pollzeit steigt von 80 auf 160 Sekunden bei den Standardwerten.
 Laengere Polls koennen andere Jobs des gemeinsamen Schedulers verschieben;
 massgeblich bleiben tatsaechliche Loeschrate, Neuzugang und API-Antwortzeiten.
+
+## Sichtbarkeit der Artikelzuordnung
+
+Die weitere Live-Nachpruefung ordnete wiederholte Zwei-Sekunden-Abbrueche
+eindeutig dem initialen Archiv-INSERT mit Datentraeger-Lesezugriffen zu.
+Ein Coveringindex allein verhindert Heap-Zugriffe nicht: PostgreSQL muss bei
+nicht als all-visible markierten Seiten weiterhin die Tabellenzeilen pruefen.
+[PostgreSQL 17: Index-only Scans](https://www.postgresql.org/docs/17/indexes-index-only-scans.html).
+
+Die Artikel-Inputtabelle hatte trotz erheblicher neuer Inserts ihre normale
+Autovacuum-Schwelle noch nicht erreicht. Ein gezielter tabellenlokaler
+Insertfaktor von einem Prozent loeste einen nativen Worker aus; der Insertzaehler
+wurde zurueckgesetzt und die Sichtbarkeitskarte aktualisiert. Anschliessend
+entstanden drei zuvor blockierte Archive natuerlich innerhalb des unveraenderten
+Budgets. V42 sichert ausschliesslich diesen Input-Insertfaktor fuer weitere
+Deployments. Sie aendert keine Artikeldaten und keine globalen Wartungskosten.
+
+Die zuvor aufgefuehrte native Schemamessung enthaelt diesen spaeteren
+Input-Override nicht. Seine Wirkung wird separat unter den echten
+Produktionslimits und ueber weitere Publikationsintervalle geprueft; ein erster
+Erfolg allein koennte auch durch erwaermte Caches beguenstigt werden.
