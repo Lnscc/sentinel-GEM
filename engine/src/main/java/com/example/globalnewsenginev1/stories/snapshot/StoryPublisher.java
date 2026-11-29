@@ -416,12 +416,12 @@ class StoryPublisher {
                     last_changed_by_run_id = :run, optimistic_version = optimistic_version + 1
                 WHERE story.clustering_version_id = :version AND story.state = 'ACTIVE'
                   AND story.id <> ALL (:scope) AND story.updated_at <= :cutoff
-                  AND NOT EXISTS (
-                    SELECT 1 FROM story_memberships member
+                  AND story.id NOT IN (
+                    SELECT member.story_id FROM story_memberships member
                     JOIN story_article_inputs input ON input.clustering_version_id = member.clustering_version_id
                       AND input.article_ref = member.article_ref
                       AND input.article_input_fingerprint = member.article_input_fingerprint
-                    WHERE member.story_id = story.id AND member.current_marker = 1
+                    WHERE member.clustering_version_id = :version AND member.current_marker = 1
                       AND input.created_at > :cutoff)
                 """, parameters);
         if (closed > 0) counts.merge("closed", (long) closed, Long::sum);

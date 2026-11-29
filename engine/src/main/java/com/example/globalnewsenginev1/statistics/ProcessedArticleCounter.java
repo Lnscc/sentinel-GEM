@@ -14,20 +14,24 @@ final class ProcessedArticleCounter {
 
     static double count(JdbcTemplate jdbc, long version, Timestamp from, Timestamp to) {
         Set<Long> articles = new HashSet<>();
-        jdbc.query("""
-                SELECT DISTINCT input.article_id
-                FROM story_snapshot_members member
-                JOIN story_article_inputs input ON input.id = member.article_input_id
-                WHERE member.clustering_version_id = ?
+        var liveSnapshots = jdbc.queryForList("""
+                SELECT DISTINCT run.snapshot_id FROM story_processing_runs run
+                WHERE run.clustering_version_id = ? AND run.status = 'SUCCEEDED'
+                  AND run.completed_at >= ? AND run.completed_at < ?
                   AND NOT EXISTS (SELECT 1 FROM story_snapshot_retention archive
-                                  WHERE archive.snapshot_id = member.snapshot_id)
-                  AND EXISTS (SELECT 1 FROM story_processing_runs run
-                              WHERE run.snapshot_id = member.snapshot_id AND run.clustering_version_id = ?
-                                AND run.status = 'SUCCEEDED' AND run.completed_at >= ? AND run.completed_at < ?)
-                """, (RowCallbackHandler) row -> {
-                    StatisticsQueryBudget.checkCurrent();
-                    articles.add(row.getLong(1));
-                }, version, version, from, to);
+                                  WHERE archive.snapshot_id = run.snapshot_id)
+                """, Long.class, version, from, to);
+        for (long snapshot : liveSnapshots) {
+            StatisticsQueryBudget.checkCurrent();
+            jdbc.query("""
+                    SELECT input.article_id FROM story_snapshot_members member
+                    JOIN story_article_inputs input ON input.id = member.article_input_id
+                    WHERE member.snapshot_id = ? AND member.clustering_version_id = ?
+                    """, (RowCallbackHandler) row -> {
+                        StatisticsQueryBudget.checkCurrent();
+                        articles.add(row.getLong(1));
+                    }, snapshot, version);
+        }
         var snapshots = jdbc.queryForList("""
                 SELECT archive.snapshot_id
                 FROM story_snapshot_retention archive

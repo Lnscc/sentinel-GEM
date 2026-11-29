@@ -173,6 +173,73 @@ class StorySnapshotRepository {
                 Timestamp.from(watermark), versionId, Timestamp.from(watermark));
     }
 
+    List<SnapshotInput> findIncrementalSnapshotInputs(long versionId, Instant watermark, int maxChanges) {
+        if (maxChanges <= 0) throw new IllegalArgumentException("maxChanges must be positive");
+        return jdbcTemplate.query(connection -> {
+            var statement = connection.prepareStatement("""
+                WITH changes AS MATERIALIZED (
+                    SELECT input.id, input.article_ref, input.article_input_fingerprint,
+                           input.normalized_title, input.embedding_artifact_id, artifact.vector_hash
+                    FROM story_article_inputs input
+                    JOIN story_embedding_artifacts artifact ON artifact.id = input.embedding_artifact_id
+                    LEFT JOIN story_memberships membership
+                      ON membership.clustering_version_id = input.clustering_version_id
+                     AND membership.article_ref = input.article_ref AND membership.current_marker = 1
+                    WHERE input.clustering_version_id = ? AND input.current_marker = 1
+                      AND input.input_disposition = 'INCLUDE' AND input.embedding_status = 'READY'
+                      AND artifact.status = 'READY' AND input.effective_at <= ?
+                      AND (membership.id IS NULL
+                        OR membership.article_input_fingerprint <> input.article_input_fingerprint)
+                    ORDER BY input.effective_at DESC, input.article_ref DESC LIMIT ?
+                ), frozen AS (
+                    SELECT id AS article_input_id, article_ref, article_input_fingerprint,
+                           normalized_title, embedding_artifact_id, vector_hash FROM changes
+                    UNION ALL
+                    SELECT member.article_input_id, member.article_ref, member.article_input_fingerprint,
+                           member.normalized_title, member.embedding_artifact_id, member.vector_hash
+                    FROM story_memberships membership
+                    JOIN story_assignment_decisions decision ON decision.id = membership.decision_id
+                    JOIN story_snapshot_members member
+                      ON member.snapshot_id = decision.snapshot_id
+                     AND member.article_input_id = decision.article_input_id
+                    WHERE membership.clustering_version_id = ? AND membership.current_marker = 1
+                      AND NOT EXISTS (SELECT 1 FROM changes WHERE changes.article_ref = membership.article_ref)
+                    UNION ALL
+                    SELECT input.id, input.article_ref, input.article_input_fingerprint,
+                           input.normalized_title, NULL::bigint, NULL::varchar
+                    FROM story_article_inputs input
+                    LEFT JOIN story_embedding_artifacts artifact ON artifact.id = input.embedding_artifact_id
+                    WHERE input.clustering_version_id = ? AND input.current_marker = 1
+                      AND input.input_disposition = 'INCLUDE' AND input.effective_at <= ?
+                      AND (input.embedding_status <> 'READY' OR artifact.status IS DISTINCT FROM 'READY')
+                      AND NOT EXISTS (SELECT 1 FROM story_memberships membership
+                        WHERE membership.clustering_version_id = input.clustering_version_id
+                          AND membership.article_ref = input.article_ref AND membership.current_marker = 1)
+                )
+                SELECT input.id AS article_input_id, frozen.article_ref,
+                       frozen.article_input_fingerprint, input.effective_at, input.effective_at_source,
+                       frozen.normalized_title, input.title_input_hash,
+                       frozen.embedding_artifact_id, frozen.vector_hash, artifact.embedding_dimension
+                FROM frozen JOIN story_article_inputs input ON input.id = frozen.article_input_id
+                LEFT JOIN story_embedding_artifacts artifact ON artifact.id = frozen.embedding_artifact_id
+                ORDER BY input.effective_at, frozen.article_ref
+                """);
+            statement.setLong(1, versionId);
+            statement.setTimestamp(2, Timestamp.from(watermark));
+            statement.setInt(3, maxChanges);
+            statement.setLong(4, versionId);
+            statement.setLong(5, versionId);
+            statement.setTimestamp(6, Timestamp.from(watermark));
+            statement.setFetchSize(256);
+            return statement;
+        }, (row, index) -> new SnapshotInput(row.getLong("article_input_id"),
+                row.getString("article_ref"), row.getString("article_input_fingerprint"),
+                row.getTimestamp("effective_at").toInstant(), row.getString("effective_at_source"),
+                row.getString("normalized_title"), row.getString("title_input_hash"),
+                row.getLong("embedding_artifact_id"), row.getString("vector_hash"), null,
+                row.getInt("embedding_dimension")));
+    }
+
     Snapshot ensureSnapshot(
             ClusteringVersion version,
             Instant watermark,

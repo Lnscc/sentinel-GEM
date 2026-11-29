@@ -330,6 +330,39 @@ neu publizierten Story-Eintrag aus dieser Version pruefen.
 Bei einer verorteten Story muss dieselbe ID auch in `/api/stories/map-positions` und
 im entsprechenden Kartenzeitraum sichtbar sein.
 
+### Begrenzte inkrementelle Rueckstaulaeufe
+
+`stories.snapshots.incremental.max-changed-articles` begrenzt einen regulaeren
+inkrementellen Lauf auf standardmaessig 1.000 neue oder geaenderte, fertig
+eingebettete Artikel. Neueste Artikel haben Vorrang, damit ein Rueckstau die
+aktuelle Karte nicht bis zum vollstaendigen Aufholen leer haelt. Der restliche
+Rueckstau bleibt fuer spaetere Laeufe offen. Bei dauerhaft hoeherem Eingang als
+Verarbeitungsdurchsatz koennen aeltere Aenderungen entsprechend warten.
+
+Noch nicht ausgewaehlte Aenderungen bestehender Mitglieder behalten ihren zuletzt
+veroeffentlichten Titel, Fingerprint und Embedding-Artefakt aus dem geschuetzten
+Assignment-Snapshot. Kandidatenzeitfenster und betroffene Gruppen werden weiterhin
+vollstaendig verglichen; Backfill und Reprocessing bleiben unveraendert.
+
+Das Artikellimit ist kein absolutes Vektor- oder Heap-Limit: zeitlich verstreute
+historische Korrekturen und grosse betroffene Gruppen koennen weiterhin viele
+Kandidaten benoetigen. Fuer eine Wiederaufnahme zunaechst kleine Batches, Heap,
+Laufdauer, API-Antwortzeiten und Snapshot-Aufbewahrung beobachten. Jeder Batch
+schreibt weiterhin einen vollstaendigen logischen Snapshot. Ein schnellerer
+Scheduler-Takt allein behebt deshalb keinen Durchsatzengpass.
+
+Nach einem JVM-Absturz kann ein Lauf bis zum Ablauf von
+`stories.snapshots.claim-timeout` als `RUNNING` gelten. Schnelle `reused`-Laeufe
+waehrend dieser Frist sind kein Nachweis neuer Veroeffentlichungen. Fuer den
+Betriebsnachweis erfolgreiche neue Laeufe und aktuelle verortete Stories pruefen.
+
+Ein weiterer Engpass kann die Veroeffentlichung abgelaufener, unveraenderter
+Stories sein. Die Menge der Stories mit neuer Mitgliederevidenz wird deshalb
+unkorreliert abgefragt und per `NOT IN` ausgeschlossen. `story_memberships.story_id`
+ist nicht NULL. Ein korreliertes `NOT EXISTS` konnte bei unterschaetzten Zeilenzahlen
+einen quadratischen Nested-Loop-Anti-Join erzeugen. Bei einer Diagnose zuerst
+`EXPLAIN` ohne `ANALYZE` verwenden, statt die teure Abfrage zusaetzlich auszufuehren.
+
 ## Importstatus
 
 Letzte erfolgreich importierte Dateien:
