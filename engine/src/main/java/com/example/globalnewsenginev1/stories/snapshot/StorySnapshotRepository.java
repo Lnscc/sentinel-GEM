@@ -102,6 +102,8 @@ class StorySnapshotRepository {
                 JOIN story_snapshots snapshot ON snapshot.id = run.snapshot_id
                 WHERE run.clustering_version_id = ?
                   AND run.run_mode = ?
+                  AND NOT EXISTS (SELECT 1 FROM story_snapshot_retention archive
+                                  WHERE archive.snapshot_id = run.snapshot_id)
                   AND (
                     run.status = 'FAILED'
                     OR (run.status = 'RUNNING' AND run.started_at <= ?)

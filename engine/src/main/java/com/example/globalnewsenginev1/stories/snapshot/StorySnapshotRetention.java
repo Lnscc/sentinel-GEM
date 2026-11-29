@@ -36,8 +36,8 @@ class StorySnapshotRetention {
             JdbcTemplate jdbc,
             PlatformTransactionManager transactionManager,
             @Value("${stories.snapshots.retention.minimum-age:PT30M}") Duration minimumAge,
-            @Value("${stories.snapshots.retention.batch-size:10000}") int batchSize,
-            @Value("${stories.snapshots.retention.max-batches-per-run:8}") int maxBatches,
+            @Value("${stories.snapshots.retention.batch-size:5000}") int batchSize,
+            @Value("${stories.snapshots.retention.max-batches-per-run:16}") int maxBatches,
             @Value("${stories.snapshots.retention.statement-timeout:PT2S}") Duration statementTimeout,
             @Value("${stories.snapshots.retention.lock-timeout:PT0.25S}") Duration lockTimeout,
             @Value("${stories.snapshots.retention.transaction-timeout:PT5S}") Duration transactionTimeout
@@ -142,18 +142,31 @@ class StorySnapshotRetention {
                 )
                 SELECT run.snapshot_id
                 FROM story_processing_runs run
-                JOIN story_publish_commits commit ON commit.run_id = run.id
+                JOIN story_snapshots snapshot ON snapshot.id = run.snapshot_id
+                LEFT JOIN story_publish_commits commit ON commit.run_id = run.id
                 LEFT JOIN story_snapshot_retention archive ON archive.snapshot_id = run.snapshot_id
                 WHERE run.clustering_version_id = ? AND run.run_mode = 'INCREMENTAL'
-                  AND run.status = 'SUCCEEDED' AND run.completed_at < ?
+                  AND run.completed_at < ?
                   AND archive.completed_at IS NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM story_processing_runs other
                       WHERE other.snapshot_id = run.snapshot_id AND other.id <> run.id
                   )
-                  AND NOT EXISTS (SELECT 1 FROM recent WHERE recent.id = commit.id)
-                  AND NOT EXISTS (SELECT 1 FROM releases WHERE releases.id = commit.id)
-                ORDER BY commit.id
+                  AND (
+                    (run.status = 'SUCCEEDED' AND commit.id IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM recent WHERE recent.id = commit.id)
+                      AND NOT EXISTS (SELECT 1 FROM releases WHERE releases.id = commit.id))
+                    OR (run.status IN ('FAILED', 'DISCARDED') AND commit.id IS NULL
+                      AND EXISTS (
+                        SELECT 1 FROM story_publish_commits newer
+                        JOIN story_processing_runs succeeded ON succeeded.id = newer.run_id
+                        JOIN story_snapshots published ON published.id = newer.snapshot_id
+                        WHERE newer.clustering_version_id = run.clustering_version_id
+                          AND succeeded.status = 'SUCCEEDED'
+                          AND published.snapshot_watermark > snapshot.snapshot_watermark
+                      ))
+                  )
+                ORDER BY (archive.snapshot_id IS NULL), commit.id NULLS LAST, run.started_at, run.id
                 LIMIT 1
                 """, (rs, rowNum) -> rs.getLong(1), version, RECENT_PUBLISHED_SNAPSHOTS,
                 version, version, Timestamp.from(cutoff)).stream().findFirst().orElse(null);
@@ -209,8 +222,8 @@ class StorySnapshotRetention {
     private int deleteMembers(long snapshot) {
         return jdbc.update("""
                 DELETE FROM story_snapshot_members target
-                WHERE target.snapshot_id = ? AND target.article_input_id IN (
-                    SELECT member.article_input_id FROM story_snapshot_members member
+                USING (
+                    SELECT member.ctid FROM story_snapshot_members member
                     WHERE member.snapshot_id = ?
                       AND NOT EXISTS (
                           SELECT 1 FROM story_assignment_decisions assignment
@@ -228,8 +241,9 @@ class StorySnapshotRetention {
                             AND pair.right_article_input_id = member.article_input_id
                       )
                     LIMIT ?
-                )
-                """, snapshot, snapshot, batchSize);
+                ) doomed
+                WHERE target.ctid = doomed.ctid
+                """, snapshot, batchSize);
     }
 
     record Batch(long snapshotId, int removedPairs, int removedMembers, boolean complete,

@@ -37,6 +37,12 @@ class ProcessedArticleCounterTests {
                 (6, 1, 'SUCCEEDED', '2026-11-27T06:30:00Z'),
                 (7, 2, 'SUCCEEDED', '2026-11-27T07:00:00Z')
                 """);
+        for (long snapshot = 8; snapshot < 18; snapshot++) {
+            jdbc.update("INSERT INTO story_snapshots VALUES (?, 1)", snapshot);
+            jdbc.update("INSERT INTO story_snapshot_members VALUES (?, 1, 1), (?, 1, 2), (?, 1, 4)",
+                    snapshot, snapshot, snapshot);
+            jdbc.update("INSERT INTO story_processing_runs VALUES (?, 1, 'SUCCEEDED', '2026-11-27T08:00:00Z')", snapshot);
+        }
         var from = Timestamp.from(Instant.parse("2026-11-27T00:00:00Z"));
         var to = Timestamp.from(Instant.parse("2026-11-28T00:00:00Z"));
         assertThat(ProcessedArticleCounter.count(jdbc, 1, from, to)).isEqualTo(4);

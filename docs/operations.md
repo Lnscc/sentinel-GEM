@@ -216,12 +216,20 @@ muessen weiterhin hinsichtlich Laufzeit und Speicher vermessen werden.
 ### Aufbewahrung der Story-Snapshot-Daten
 
 Die Aufbewahrung ist nach der [isolierten 107k-Pruefung](performance/story-snapshot-retention-2026-11-26.md)
-standardmaessig eingeschaltet. `STORIES_SNAPSHOTS_RETENTION_ENABLED=false` schaltet
-sie explizit aus. Der Job verdichtet ausschliesslich aeltere,
-erfolgreich publizierte inkrementelle Snapshots. Die drei neuesten Publikationen pro
+standardmaessig eingeschaltet. Die [223k-Nachpruefung](performance/gem129-statistics-retention-2026-11-29.md)
+begruendet kleinere Batches unter denselben Zeitgrenzen.
+`STORIES_SNAPSHOTS_RETENTION_ENABLED=false` schaltet
+sie explizit aus. Der Job verdichtet aeltere, erfolgreich publizierte inkrementelle
+Snapshots sowie einzelne fehlgeschlagene oder verworfene inkrementelle Laeufe ohne
+Publikation, sobald ein erfolgreicher publizierter Snapshot derselben Version einen
+hoeheren Wasserstand hat. Die drei neuesten Publikationen pro
 Version und Laeufe mit Abschluss in den letzten 30 Minuten bleiben vollstaendig erhalten.
 Dasselbe gilt fuer die Freigabebasis, Backfill, Reprocessing und wiederholbare Laeufe.
 Story-Zuordnungen und aktuelle Mitgliedschaften bleiben verfuegbar.
+Begonnene Archive werden zuerst abgeschlossen; danach haben erfolgreiche
+Publikationen Vorrang vor ueberholten Fehlversuchen. Bereits teilweise archivierte
+Snapshots werden nicht erneut als Retry verwendet. Laufprotokolle, globale
+Artikel-Inputs und Embedding-Artefakte bleiben erhalten.
 
 Ein verdichteter Snapshot behaelt maximal ein Diagnosepaar pro Assignment-Entscheidung
 und die von diesen Entscheidungen und Paaren referenzierten Snapshot-Mitglieder.
@@ -235,10 +243,23 @@ Snapshots je Version. Freigabe-, Backfill- und Reprocessing-Snapshots, laufende 
 ein eventueller Bereinigungsrueckstand kommen hinzu.
 
 Der Job startet nach zwei Minuten und wartet eine Minute zwischen Durchlaeufen.
-Standardmaessig verarbeitet er hoechstens acht Transaktionen je Durchlauf und entfernt
-pro Transaktion bis zu 10.000 Zeilen je Tabelle. Das Log meldet Snapshot-ID und die
+Standardmaessig verarbeitet er hoechstens 16 Transaktionen je Durchlauf und entfernt
+pro Transaktion bis zu 5.000 Zeilen je Tabelle. Die maximale Zeilenzahl je Poll
+bleibt damit bei 80.000 je Tabelle. Das Log meldet Snapshot-ID und die
 entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Auch die atomare Archivvorbereitung
 unterliegt Zeitgrenzen; sie schreibt keine teilweise sichtbare Artikelstatistik.
+Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
+statt fuer jeden Batch den gesamten verbleibenden Snapshot erneut einzulesen.
+Migration V40 ergaenzt unter PostgreSQL einen abdeckenden Index auf
+`story_article_inputs (id) INCLUDE (article_id)` fuer Archivierung und Statistik.
+Der Index wird beim Anwendungsstart transaktional aufgebaut; er aendert keine
+Artikeldaten und erhoeht keine Zeit- oder Speichergrenzen.
+V41 setzt ausschliesslich fuer `story_snapshot_members` den
+`autovacuum_vacuum_scale_factor` auf `0.01`. Geloeschte Versionen loesen die
+normale automatische Wartung damit frueher aus. Globale Einstellungen,
+Insert-/Analyze-Schwellen und Vacuum-Kostenlimits bleiben unveraendert.
+Der Job muss trotzdem mehr Mitglieder verdichten als neu hinzukommen;
+die Wartungseinstellung ersetzt keinen Durchsatznachweis.
 
 ```properties
 stories.snapshots.retention.statement-timeout=PT2S
@@ -252,7 +273,7 @@ gesamten aktuellen Batch einschliesslich einer neu angelegten Archivzeile zuruec
 Der naechste Poll setzt am letzten erfolgreich committeten Batch fort; ein
 Prozessneustart braucht keinen zusaetzlichen Fortschrittsstand. Bei Zeitueberschreitung
 meldet der Job `yielded`, gibt die Versionssperre frei und bearbeitet diese Version
-erst im naechsten Poll weiter. Acht Batchversuche mit je fuenf Sekunden begrenzen
+erst im naechsten Poll weiter. 16 Batchversuche mit je fuenf Sekunden begrenzen
 die Bereinigungsarbeit eines Polls; auch abgebrochene Versuche zaehlen, andere
 Versionen teilen dieses Batchbudget. Leere Versionen werden nur kurz geprueft.
 Wiederholte Timeouts sind kein erfolgreicher Abbau: Rueckstand und Archivkosten

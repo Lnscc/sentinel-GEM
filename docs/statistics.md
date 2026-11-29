@@ -59,6 +59,10 @@ historische und Shadow-Versionen werden nicht zusammengezählt. Import- und
 Artikelbestand sowie Provider-Laufzeitzähler gelten systemweit. Quellen
 bezeichnet unterschiedliche Artikel-Domains, keine redaktionell bereinigten
 Medienorganisationen. Story-Größen beziehen sich auf aktuelle Mitgliedschaften.
+Für die Anzahl verarbeiteter Artikel werden die Eingabe-IDs aller passenden
+unverdichteten Snapshots vor der Artikelzuordnung zusammengeführt. Überlappende
+Snapshots lesen dieselben Eingaben dadurch nur einmal; archivierte und aktuelle
+Artikel-IDs werden weiterhin exakt und ohne Doppelzählung vereinigt.
 
 Importdateien speichern den letzten Versuch; erneute Versuche überschreiben
 dessen Status und Zeitstempel. Die Übersicht ist kein vollständiges
