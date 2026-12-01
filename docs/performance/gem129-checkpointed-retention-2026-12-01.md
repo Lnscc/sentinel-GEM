@@ -1,0 +1,104 @@
+# GEM-129: Fortsetzbare Vorbereitung und exakte Artikelmengen
+
+Die Live-Nachpruefung am 1. Dezember zeigte erneut 503 fuer die Statistik nach
+ungefaehr 45 Sekunden. Die Retention hatte seit dem 30. November, 22:57 UTC,
+keinen weiteren Snapshot abgeschlossen. Wiederholte Statement-Timeouts rollten
+die gesamte Vorbereitung zurueck. Mitgliederheap und Indizes waren seit der
+vorherigen Abnahme von etwa 17,8 auf 32,7 GB gewachsen. Ein kurzer erfolgreicher
+Test der alten Optimierung hatte diesen spaeteren Rueckstand nicht ausgeschlossen.
+
+## Verhaltensaenderung
+
+V44 speichert exakte, unveraenderliche Roaring64-Artikelmengen unabhaengig vom
+Archivmarker. Neue Snapshots erstellen sie in ihrer Freeze-Transaktion;
+vorhandene erfolgreiche Snapshots werden in begrenzten Transaktionen nachbereitet.
+Die Statistik vereinigt fertige Mengen in 32er-Gruppen. Fehlende Mengen verwenden
+weiterhin den exakten Legacy-Pfad; beschaedigte Mengen erzeugen einen Fehler.
+
+V45 speichert die Retentionsvorbereitung separat: Artikelcursor, vollstaendige
+ID-Abstaende und paginierte Diagnosepaare. Erst nach vollstaendiger Vorbereitung
+entstehen Archivmarker und erste Loeschungen atomar. Ein Timeout verwirft den
+aktuellen Batch, erhaelt aber frueher committete Vorbereitung. Ein neuer Versuch
+mit anderem Fencing-Token invalidiert die Paarvorbereitung. Die bestehenden
+Versionssperren, Schutzregeln und 2-/5-Sekunden-Zeitgrenzen bleiben erhalten.
+
+Dies ist keine Umstellung auf Delta-Snapshots. Die Erstellung voller
+Mitgliedskopien und die Notwendigkeit ausreichenden Retentionsdurchsatzes bleiben.
+
+## Native PostgreSQL-Regression
+
+`SnapshotArticleSetPreparationPostgresIT` verwendet ein eigenes, anschliessend
+entferntes Schema mit 500.000 Eingaben und 350.000 breiten Mitgliedern; die Haelfte
+der Mitglieder hat kein Embedding-Artefakt. Vor den Plaenen erfolgt ANALYZE,
+ausdruecklich kein VACUUM. PostgreSQL ist auf 0,75 CPU / 1.152 MiB begrenzt;
+JUnit laeuft hier auf dem Host mit 1.536 MiB Heap, ohne Engine-CPU-Cgroup.
+
+Eine MATERIALIZED-5k-Seite mit anschliessendem normalem Join begrenzte den
+Inputzugriff nicht: ein Merge-Join las bei Cursor 300.000 insgesamt 305.000 Inputs
+in 79,2 ms. Der verwendete LATERAL-Lookup mit OFFSET 0 erzwingt abhaengige
+Indexprobes. Der native Regressionstest prueft den tatsaechlichen Plan: genau
+5.000 Inputzeilen, gemessen 5,427 ms einschliesslich notwendiger Heapzugriffe.
+
+Alle elf gezielten Tests bestanden: vier native Faelle, vier Builder-/Codecfaelle
+und drei Zaehlerfaelle. Geprueft werden Rollback und Wiederaufnahme ab einem
+committeten Cursor, vollstaendige Artikelgleichheit einschliesslich Pending-Inputs
+und signierter/sparsamer BIGINT-IDs, Datenbankschutz fertiger Mengen gegen UPDATE
+und DELETE sowie die Autoritaet teilweise geloeschter Altarchive. Der gemessene
+Wiederaufnahmeabschnitt ab der ersten fertigen 5k-Seite einschliesslich
+Referenzpruefung und Deltaexport dauerte 1.953 ms; dies ist keine End-to-End-Zeit
+der Fixture oder Produktionsabnahme.
+
+## Zusaetzlicher Shared-Memory-Befund
+
+Die Vollbericht-Fixture mit 600.000 Events, 1.500.000 Mentions und 600.000 GKG-
+Datensaetzen sowie jeweils zugehoerigen Payloads fand einen weiteren Fehler.
+Trotz vorhandener Primaerindizes und VACUUM ANALYZE scheiterte die kombinierte
+Bestandsabfrage reproduzierbar an `could not resize shared memory segment`.
+Ein erster 24h-Bericht hatte noch in 4.087 ms mit HTTP 200 geantwortet; folgende
+Berichte scheiterten bereits nach wenigen Sekunden, nicht am 45s-Zeitbudget.
+PostgreSQL hatte unveraendert einen 64-MiB-Shared-Memory-Bereich.
+
+Die drei exakten Pending-Antijoins werden jetzt als getrennte Statements innerhalb
+derselben REPEATABLE-READ-Transaktion ausgefuehrt. Dadurch koennen ihre parallelen
+Hashstrukturen zwischen den Statements freigegeben werden. Es gibt weder eine
+Ressourcenerhoehung noch eine Aenderung der Praedikate oder des Gesamtbudgets.
+Die neun Statistik-Servicefaelle einschliesslich Abgleich mit der Health-View,
+drei Counter- und vier Builderfaelle bestanden danach vollstaendig.
+
+## Vollstaendige Statistik unter Ressourcenlimits
+
+`SnapshotArticleSetScalePostgresIT` fuehrt den Controller einschliesslich aller
+Bestands-, Verarbeitungs- und Laufkennzahlen sowie JSON-Antwort aus. Java/Maven
+und Test teilen sich einen Container mit 1,25 CPU / 2.048 MiB, 1.536 MiB Heap und
+ohne zusaetzlichen Containerswap. PostgreSQL hat 0,75 CPU / 1.152 MiB und weiterhin
+64 MiB Shared Memory. Ein JVM-Fork ist deaktiviert, damit Maven und Tests zusammen
+innerhalb desselben Budgets bleiben.
+
+Die Fixture enthaelt 500.000 Artikel, 100.000 Stories, 500.000 aktuelle
+Mitgliedschaften, 2,7 Millionen Signale samt Payloads und 3.720 erfolgreiche
+Snapshots ueber 31 Tage. Die neuen Snapshots wechseln zwischen 120 unterschiedlichen
+exakten Mengen mit 350.000 Artikeln; der letzte hat 500.000. Die gemeinsamen IDs
+sind absichtlich nicht zusammenhaengend. Zusammen mit vorbereiteten Altarchiven
+umfassen die serialisierten Mengen 183.167.622 BYTEA-Nutzbytes vor zusaetzlicher
+PostgreSQL-Kompression. Ein paralleler synthetischer
+Schreiber aktualisiert 1.000 Stories alle 250 ms.
+
+| Bericht | Exakte verarbeitete Artikel | HTTP | Laufzeit |
+|---|---:|---|---:|
+| 24 Stunden | 500.000 | 200 | 3.586 ms |
+| 31 Tage | 500.001 | 200 | 2.370 ms |
+| 24 Stunden erneut | 500.000 | 200 | 1.886 ms |
+
+Der zusaetzliche Artikel 900.000 im 31-Tage-Bericht stammt aus einem Altarchiv.
+Waehrend aller drei Berichte sind Member- und Archivtabellen exklusiv gesperrt.
+Damit ist belegt, dass vollstaendig vorbereitete Berichte diese Tabellen nicht
+mehr lesen. Dies ist ein MockMvc-Test mit realem PostgreSQL, kein Netzwerk- oder
+vollstaendiger Produktionslasttest. Er materialisiert nicht 1,3 Milliarden rohe
+Snapshot-Mitglieder und belegt weder deren physischen Speicherbedarf noch den
+Retentionsdurchsatz. Wiederholte echte Publikationen und Live-Beobachtung sind
+deshalb eine separate Abnahme.
+
+Die Ergebnisse der wiederholten Publikations-/Speicherpruefung und der folgenden
+Live-Abnahme werden mit CI- und Commitnachweis in
+[GEM-129](https://linear.app/sentinel-gem/issue/GEM-129/live-datenabruf-und-story-verarbeitung-nach-heap-absturzen)
+dokumentiert. Ein bestandener Statistiktest allein schliesst dieses Ticket nicht.

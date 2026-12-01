@@ -61,7 +61,7 @@ class StorySnapshotRetentionScalePostgresIT {
         assumeTrue(Boolean.getBoolean("it.retention.scale"), "Enable explicitly with -Dit.retention.scale=true");
         String url = System.getProperty("it.postgres.jdbc-url", "jdbc:postgresql://localhost:55435/gne");
         assertThat(url).as("Scale fixture must use a dedicated local PostgreSQL database")
-                .matches("jdbc:postgresql://(localhost|127\\.0\\.0\\.1):(?:55429|55435)/[a-zA-Z0-9_]+(?:\\?.*)?");
+                .matches("jdbc:postgresql://(?:(?:localhost|127\\.0\\.0\\.1):(?:55429|55435)|gem129-postgres:5432)/[a-zA-Z0-9_]+(?:\\?.*)?");
         String schema = "retention_scale_" + UUID.randomUUID().toString().replace("-", "");
         PGSimpleDataSource admin = source(url);
         JdbcTemplate administration = new JdbcTemplate(admin);
@@ -277,9 +277,11 @@ class StorySnapshotRetentionScalePostgresIT {
 
     private void compact(Instant cutoff, int cycle) {
         int batches = 0;
+        int preparationBatches = 0;
         long maximumBatchMillis = 0;
         long maximumArchiveMillis = 0;
-        // Five one-minute polls retain the configured per-poll row allowance per input cycle.
+        // Preparation-only calls consume the same five-poll budget as deletion calls.
+        // The large BACKFILL baseline stays protected; incremental assignment pages cover changed inputs.
         // Exercise that allowance without sleeping; this measures bounded work, not scheduler wall time.
         for (int index = 0; index < 5 * MAX_BATCHES; index++) {
             // Reconstruct each worker: all progress must survive a service/process restart.
@@ -290,6 +292,7 @@ class StorySnapshotRetentionScalePostgresIT {
             long batchMillis = elapsed(started);
             if (batch == null) break;
             batches++;
+            if (batch.removedPairs() == 0 && batch.removedMembers() == 0 && !batch.complete()) preparationBatches++;
             maximumBatchMillis = Math.max(maximumBatchMillis, batchMillis);
             maximumArchiveMillis = Math.max(maximumArchiveMillis, batch.archiveMillis());
             assertThat(batch.removedPairs()).isBetween(0, BATCH_SIZE);
@@ -316,6 +319,7 @@ class StorySnapshotRetentionScalePostgresIT {
                         WHERE clustering_version_id = ? ORDER BY id DESC LIMIT 3)
                 """, Long.class, version, ts(cutoff), version);
         samples.add(Map.of("phase", "cleanup-budget-" + cycle, "batches", batches,
+                "preparationBatches", preparationBatches,
                 "polls", (batches + MAX_BATCHES - 1) / MAX_BATCHES, "eligibleBacklog", backlog,
                 "maximumBatchMilliseconds", maximumBatchMillis, "maximumArchiveMilliseconds", maximumArchiveMillis));
         assertThat(backlog).as("Cleanup must keep up within five configured polls per input cycle").isZero();
@@ -457,6 +461,7 @@ class StorySnapshotRetentionScalePostgresIT {
                 "--gdelt.staging.enabled=false", "--gdelt.retention.enabled=false", "--articles.enabled=false",
                 "--stories.embeddings.incremental.enabled=false", "--stories.embeddings.repair.enabled=false",
                 "--stories.snapshots.incremental.enabled=false", "--stories.snapshots.backfill.enabled=false",
+                "--stories.snapshots.article-sets.backfill.enabled=false",
                 "--stories.snapshots.retention.enabled=false");
     }
 
@@ -495,10 +500,11 @@ class StorySnapshotRetentionScalePostgresIT {
         report.put("fixtureBatchLimit", 1100);
         report.put("batchLimitScope", "Isolated storage fixture only; production 500 and default 1000 are not throughput claims of this fixture");
         report.put("nativeVacuum", NATIVE_VACUUM);
-        if (NATIVE_VACUUM) report.put("nativeVacuumScope", "Member delete factor0.01 only; test absolute delete threshold270000 and insert threshold5500000 normalize the larger production table; no cyclic manual VACUUM, no input/analyze tuning; smaller indexes remain a fixture limitation");
-        report.put("resources", "PostgreSQL0.75CPU/1152MiB; host test JVM1536MiB heap and ActiveProcessorCount2 without a JVM CPU cgroup");
+        if (NATIVE_VACUUM) report.put("nativeVacuumScope", "Migration maintenance settings retained; fixture member delete factor0.01, absolute delete threshold270000 and insert threshold5500000 normalize the larger production table; no cyclic manual VACUUM or additional input/analyze tuning; smaller indexes remain a fixture limitation");
+        report.put("resources", "PostgreSQL and Java cgroup bounds must be recorded with the invocation; JVM max heap bytes="
+                + Runtime.getRuntime().maxMemory() + "; available processors=" + Runtime.getRuntime().availableProcessors());
         report.put("cleanupBudget", "At most five simulated one-minute polls of " + MAX_BATCHES + " batches of " + BATCH_SIZE
-                + " per input cycle; age eligibility accelerated to0 for the fixture; production2s statement/250ms lock/5s transaction timeouts");
+                + " per input cycle, including preparation-only calls with no deletes; age eligibility accelerated to0 for the fixture; production2s statement/250ms lock/5s transaction timeouts");
         report.put("samples", samples);
         report.put("requests", requests);
         report.put("phases", meters.find("stories.snapshot.phase.latency").timers().stream()

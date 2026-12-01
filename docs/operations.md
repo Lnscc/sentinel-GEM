@@ -218,6 +218,9 @@ muessen weiterhin hinsichtlich Laufzeit und Speicher vermessen werden.
 Die Aufbewahrung ist nach der [isolierten 107k-Pruefung](performance/story-snapshot-retention-2026-11-26.md)
 standardmaessig eingeschaltet. Die [223k-Nachpruefung](performance/gem129-statistics-retention-2026-11-29.md)
 begruendet kleinere Batches unter denselben Zeitgrenzen.
+Die [Nachpruefung vom 1. Dezember](performance/gem129-checkpointed-retention-2026-12-01.md)
+dokumentiert fortsetzbare Vorbereitung, kompakte Statistikmengen und deren
+Pruefung bei inzwischen groesseren Snapshots.
 `STORIES_SNAPSHOTS_RETENTION_ENABLED=false` schaltet
 sie explizit aus. Der Job verdichtet aeltere, erfolgreich publizierte inkrementelle
 Snapshots sowie einzelne fehlgeschlagene oder verworfene inkrementelle Laeufe ohne
@@ -247,8 +250,9 @@ Standardmaessig verarbeitet er hoechstens 32 Transaktionen je Durchlauf und entf
 pro Transaktion bis zu 5.000 Zeilen je Tabelle, maximal 160.000 je Tabelle und Poll.
 Das hoehere Pollbudget schafft mehr Aufholreserve fuer vorhandene Althistorie
 und wachsende Vollkopien. Das Log meldet Snapshot-ID und die
-entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Auch die atomare Archivvorbereitung
-unterliegt Zeitgrenzen; sie schreibt keine teilweise sichtbare Artikelstatistik.
+entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Die Archivvorbereitung
+unterliegt denselben Zeitgrenzen und speichert ihren Fortschritt zwischen Batches.
+Sie schreibt keine teilweise sichtbare Artikelstatistik.
 Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
 statt fuer jeden Batch den gesamten verbleibenden Snapshot erneut einzulesen.
 Migration V40 ergaenzt unter PostgreSQL einen abdeckenden Index auf
@@ -293,12 +297,39 @@ muss im gemessenen Zeitbudget abschliessen, bevor eine Aktivierung freigegeben w
 
 PostgreSQL kann freigegebene Seiten nach dem regulaeren Vacuum
 wiederverwenden. Fuer die Messung des Speicherbudgets die physischen Tabellengroessen
-ueber mehrere Laeufe beobachten. Die Migration legt vier Indizes an. Fuer den
-Migrationsstart entsprechend Platz fuer Indizes und WAL vorhalten.
+ueber mehrere Laeufe beobachten. Die Aufbewahrungsmigrationen ergaenzen Indizes.
+Fuer den Migrationsstart entsprechend Platz fuer Indizes und WAL vorhalten.
 
-Die Artikelstatistik liest die archivierten ID-Abstaende im angefragten Zeitraum fuer
-die exakte Zahl unterschiedlicher Artikel. Im synthetischen Test dauerte die Abfrage
-mit 288 verdichteten Snapshots dieser Groesse rund neun Sekunden.
+V44 speichert exakte, komprimierte Artikelmengen je Snapshot. Neue Snapshots bauen
+sie vor Abschluss ihrer Freeze-Transaktion auf. Vorhandene erfolgreiche Snapshots
+werden standardmaessig nach zehn Sekunden in einem Hintergrundlauf nachbereitet:
+
+```properties
+stories.snapshots.article-sets.backfill.enabled=true
+stories.snapshots.article-sets.backfill.initial-delay=PT10S
+stories.snapshots.article-sets.backfill.poll-interval=PT1S
+```
+
+Dieser Lauf bevorzugt die aktive Version und dort noch nicht archivierte, neuere
+Snapshots. Er beginnt hoechstens 16 Seiten mit je 5.000 Eingaben und startet nach
+einer Sekunde keine weitere Seite im selben Poll. Jede Seite erhaelt eine eigene
+Transaktion mit zwei Sekunden Transaktions-, einer Sekunde Statement- und
+50 Millisekunden Lockbudget.
+Er versucht denselben Versions-Lock ohne Wartezeit. Unvollstaendige Mengen sind
+fuer die Statistik unsichtbar; bis zum Abschluss bleibt deren exakter bisheriger
+Lesepfad aktiv. Fertige Mengen sind durch einen PostgreSQL-Trigger unveraenderlich.
+
+V45 ergaenzt getrennte Vorbereitungsdaten fuer die Retention. Je Batch wird eine
+Artikelmengen-Seite, die Archiv-ID-Abstandsliste oder eine Seite mit hoechstens
+256 Assignment-Entscheidungen vorbereitet. Auch leere Evidenzseiten verschieben
+den gespeicherten Cursor. Bei einem neuen Run-Fencing-Token wird nur die
+Paarvorbereitung neu begonnen. Der sichtbare Archivmarker entsteht erst nach
+vollstaendiger Vorbereitung zusammen mit den ersten Loeschungen. Scheitert diese
+Transaktion, bleiben vorher committete Vorbereitungsschritte erhalten. Nach
+Abschluss werden die temporaeren Vorbereitungsdaten entfernt; die kompakte
+Artikelmenge bleibt fuer die Statistik erhalten. Schutzregeln und Zeitgrenzen
+werden dadurch nicht gelockert. Snapshot-Mitglieder bleiben weiterhin Vollkopien;
+der Fix beseitigt deren blockierte Bereinigung, nicht deren Erzeugung.
 
 Vor dem ersten Betrieb mit vorhandenen Altdaten eine verifizierte Sicherung und
 ausreichenden Platz fuer WAL und Archiv vorhalten. Beim Rollout vorhandene explizite
