@@ -246,6 +246,14 @@ Snapshots je Version. Freigabe-, Backfill- und Reprocessing-Snapshots, laufende 
 ein eventueller Bereinigungsrueckstand kommen hinzu.
 
 Der Job startet nach zwei Minuten und wartet eine Minute zwischen Durchlaeufen.
+Aufbewahrung und Artikelmengen-Nachbereitung teilen einen eigenen Scheduler
+`snapshotMaintenanceScheduler` mit genau einem Thread. Boots Standardscheduler
+bedient weiterhin die regulaeren Import-, Embedding- und Story-Jobs seriell.
+Die Wartung kann dadurch bei freier Versionssperre auch waehrend eines langen
+Vordergrundjobs fortschreiten. Waehrend Freeze oder Publikation wartet sie ueber
+den unveraenderten nichtblockierenden Lockversuch auf einen spaeteren Poll.
+CPU-/RAM-Grenzen und die folgenden Arbeitsbudgets gelten weiterhin; parallele
+Datenbank-I/O ist bei der Live-Abnahme mit zu beobachten.
 Standardmaessig verarbeitet er hoechstens 32 Transaktionen je Durchlauf und entfernt
 pro Transaktion bis zu 5.000 Zeilen je Tabelle, maximal 160.000 je Tabelle und Poll.
 Das hoehere Pollbudget schafft mehr Aufholreserve fuer vorhandene Althistorie

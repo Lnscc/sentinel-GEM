@@ -63,6 +63,7 @@ class StorySnapshotRetention {
     }
 
     @Scheduled(
+            scheduler = "snapshotMaintenanceScheduler",
             initialDelayString = "${stories.snapshots.retention.initial-delay:PT2M}",
             fixedDelayString = "${stories.snapshots.retention.poll-interval:PT1M}"
     )

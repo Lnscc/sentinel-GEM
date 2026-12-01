@@ -27,7 +27,8 @@ class SnapshotArticleSetBackfill {
         transaction.setTimeout(2);
     }
 
-    @Scheduled(initialDelayString = "${stories.snapshots.article-sets.backfill.initial-delay:PT10S}",
+    @Scheduled(scheduler = "snapshotMaintenanceScheduler",
+            initialDelayString = "${stories.snapshots.article-sets.backfill.initial-delay:PT10S}",
             fixedDelayString = "${stories.snapshots.article-sets.backfill.poll-interval:PT1S}")
     void prepareLegacySets() {
         if (!Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection ->

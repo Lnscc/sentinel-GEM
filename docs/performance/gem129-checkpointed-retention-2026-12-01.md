@@ -129,3 +129,30 @@ Wartungs-Overrides verwenden historisch 270.000 als absolute Loeschschwelle und
 5.500.000 als Insertschwelle. Das bildet die aktuelle, geschaetzt 55 Millionen
 Zeilen grosse Live-Historie und deren Wartungsdauer nicht vollstaendig nach;
 groessere Indizes und der reale Scheduler bleiben Grenzen dieser Fixture.
+
+## Live-Gegenbefund: gemeinsamer Scheduler
+
+Der erste v10-Lauf nach dem Rollout publizierte 360.321 Metadatenmitglieder und
+500 Aenderungen in 553 Sekunden ohne OOM oder Neustart. Im anschliessenden
+Fuenf-Minuten-Fenster kam die Wartung jedoch nur zu einem Poll mit 32
+Vorbereitungsseiten; die separate Nachbereitung erreichte nur wenige Seiten.
+Zwischen 21:26:54 und 21:30 UTC gab es trotz fehlendem sichtbaren RUNNING-Lauf
+keinen weiteren Wartungspoll und keinen SQL-Yield. Die Statistik hatte weiterhin
+107 von 108 erfolgreichen 24h-Snapshots im Legacy-Pfad und lief erneut in 45s.
+Eine Freeze-Transaktion vor der Run-Anlage wurde gesondert ueber ihren
+Versions-Lock und das aktive Member-INSERT erkannt; sie ist kein Schedulerfehler.
+
+Die Wartung teilte sich den einzigen Standardscheduler mit lang laufenden
+Import-, Embedding- und Story-Aufgaben. Ihre konfigurierten kurzen Pollintervalle
+konnten deshalb nicht als verfuegbare Arbeitszeit angesetzt werden. Ein eigener
+einzelner Wartungsthread fuehrt jetzt nur Retention und Artikelmengen-Nachbereitung
+aus. `@Bean(defaultCandidate=false)` erhaelt Boots bisherigen Standardscheduler;
+beide Wartungsjobs verwenden einen ausdruecklichen Schedulerqualifier.
+Versionssperren, 1s-/2s-/5s-Grenzen und 32er-Pollbudget bleiben unveraendert.
+
+Ein echter Scheduling-Test mit Boot-Autokonfiguration blockiert den
+Standardscheduler per Latch. Der qualifizierte Wartungstask laeuft parallel,
+waehrend ein zweiter normaler Task erst nach Freigabe auf demselben Standardthread
+ausgefuehrt wird. Beide Scheduler haben genau einen Thread. Der gezielte Test ist
+gruen; reale Datenbank-I/O-Konkurrenz und der Nettoabbau werden separat live
+abgenommen. Die SQL-/Archivschutzlogik wurde fuer diesen Folgefix nicht geaendert.
