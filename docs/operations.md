@@ -396,11 +396,13 @@ im entsprechenden Kartenzeitraum sichtbar sein.
 ### Begrenzte inkrementelle Rueckstaulaeufe
 
 `stories.snapshots.incremental.max-changed-articles` begrenzt einen regulaeren
-inkrementellen Lauf auf standardmaessig 1.000 neue oder geaenderte, fertig
+inkrementellen Lauf in der ausgelieferten Konfiguration auf 500 neue oder geaenderte, fertig
 eingebettete Artikel. Neueste Artikel haben Vorrang, damit ein Rueckstau die
 aktuelle Karte nicht bis zum vollstaendigen Aufholen leer haelt. Der restliche
 Rueckstau bleibt fuer spaetere Laeufe offen. Bei dauerhaft hoeherem Eingang als
 Verarbeitungsdurchsatz koennen aeltere Aenderungen entsprechend warten.
+Der bisherige VPS-Override ist damit auch im Repository hinterlegt und bleibt
+bei einem Deployment ohne zusaetzliche JVM-Property erhalten.
 
 Noch nicht ausgewaehlte Aenderungen bestehender Mitglieder behalten ihren zuletzt
 veroeffentlichten Titel, Fingerprint und Embedding-Artefakt aus dem geschuetzten
