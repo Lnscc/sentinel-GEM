@@ -45,6 +45,11 @@ HTTP 503 mit `{ "code": "statistics_unavailable", "message": "…" }`
 bedeutet einen Datenbank-/Ladefehler oder ein ausgeschöpftes Zeitbudget. Die API liefert dann keine scheinbar
 leeren Statistiken. HTTP-Antworten werden nicht zwischengespeichert.
 
+Die drei Payload-Bestaende werden innerhalb derselben lesenden Transaktion
+getrennt gezaehlt. Dadurch halten ihre parallelen Hash-Antijoins nicht gleichzeitig
+den begrenzten PostgreSQL-Shared-Memory-Bereich belegt. Kennzahlen und konsistenter
+Datenbankstand bleiben unveraendert.
+
 Eine Anfrage besitzt ein Gesamtbudget von 45 Sekunden, unterhalb der
 60-Sekunden-Gatewayfrist. Bei Ablauf oder einem vom Servlet-Container erkannten
 Abbruch werden nur die JDBC-Statements dieser Anfrage abgebrochen; ihre
@@ -59,10 +64,8 @@ historische und Shadow-Versionen werden nicht zusammengezählt. Import- und
 Artikelbestand sowie Provider-Laufzeitzähler gelten systemweit. Quellen
 bezeichnet unterschiedliche Artikel-Domains, keine redaktionell bereinigten
 Medienorganisationen. Story-Größen beziehen sich auf aktuelle Mitgliedschaften.
-Für die Anzahl verarbeiteter Artikel werden die Eingabe-IDs aller passenden
-unverdichteten Snapshots vor der Artikelzuordnung zusammengeführt. Überlappende
-Snapshots lesen dieselben Eingaben dadurch nur einmal; archivierte und aktuelle
-Artikel-IDs werden weiterhin exakt und ohne Doppelzählung vereinigt.
+Für die Anzahl verarbeiteter Artikel werden die exakten Artikelmengen der passenden
+Snapshots vereinigt. Überlappende Snapshots zählen denselben Artikel nur einmal.
 
 Importdateien speichern den letzten Versuch; erneute Versuche überschreiben
 dessen Status und Zeitstempel. Die Übersicht ist kein vollständiges
@@ -72,17 +75,20 @@ keine Aussage über deren erstmalige Verarbeitung. Laufzeiten werden aus
 gespeicherten Start- und Abschlusszeitpunkten beziehungsweise vorhandenen
 Provider-Latenzmessungen berechnet.
 
-Die Artikelzählung bildet eine exakte Vereinigung von aktuellen Snapshot-Mitgliedern
-und dekodierten Artikel-IDs der kompaktierten Snapshots. Sobald ein Archiv vorliegt,
-ist es für diesen Snapshot maßgeblich, auch während einer teilweise abgeschlossenen
-Kompaktierung. Archive werden einzeln eingelesen; die Datenbank muss ihre Arrays
-nicht mehr mit einer Fensterfunktion in sämtliche historischen Mitgliedszeilen auflösen.
+Migration V44 ergänzt unveränderliche, versionierte Roaring64-Artikelmengen je
+Snapshot. Neue Snapshots bereiten diese Mengen in derselben Freeze-Transaktion vor;
+ein begrenzter Hintergrundlauf ergänzt vorhandene erfolgreiche Snapshots. Die
+Statistik lädt fertige Mengen in Gruppen von 32 Snapshots und vereinigt sie exakt
+im Arbeitsspeicher. Prüfsumme und Formatversion verhindern, dass beschädigte Daten
+als gültiger Nullbestand erscheinen. Vollständige Mengen brauchen keine Zugriffe
+auf die umfangreiche Mitglieds- oder Archivhistorie.
 
-Auch fuer noch nicht archivierte Snapshots werden zuerst nur die erfolgreichen
-Snapshot-IDs der sichtbaren Version im angefragten Zeitraum bestimmt. Anschliessend
-werden deren Mitglieder je Snapshot ueber dessen Index gelesen. So fuehren viele
-fehlgeschlagene oder zeitlich ausgeschlossene Snapshots nicht zu einem Vollscan
-der gesamten Mitgliederhistorie. Das gemeinsame Zeitbudget bleibt wirksam.
+Während der Nachbereitung verwendet ein noch unvollständiger Snapshot weiterhin
+den exakten bisherigen Pfad: ein vorhandenes Archiv ist maßgeblich, auch bei
+teilweiser Kompaktierung; andernfalls werden die Mitglieder über ihren Index
+gelesen. Teilmengen werden nie als vollständige Statistik verwendet. Auswahl nach
+sichtbarer Version, erfolgreichem Lauf und dessen Abschluss im halboffenen
+Zeitraum sowie das gemeinsame Zeitbudget bleiben unverändert.
 
 Tokenverbrauch stammt aus `usage.total_tokens` der Embedding-Antwort und wird
 einmal je Provider-Antwort erfasst, auch bei Batch-Aufrufen. Erfassung beginnt

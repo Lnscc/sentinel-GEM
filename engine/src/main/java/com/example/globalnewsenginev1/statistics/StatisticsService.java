@@ -69,15 +69,21 @@ public class StatisticsService {
                        (SELECT COUNT(*) FROM gdelt_events)
                          + (SELECT COUNT(*) FROM gdelt_mentions)
                          + (SELECT COUNT(*) FROM gdelt_gkg) AS signals,
-                       (SELECT COUNT(*) FROM gdelt_event_payloads payload
-                        WHERE NOT EXISTS (SELECT 1 FROM gdelt_events domain_row WHERE domain_row.id = payload.id))
-                         + (SELECT COUNT(*) FROM gdelt_mention_payloads payload
-                            WHERE NOT EXISTS (SELECT 1 FROM gdelt_mentions domain_row WHERE domain_row.id = payload.id))
-                         + (SELECT COUNT(*) FROM gdelt_gkg_payloads payload
-                            WHERE NOT EXISTS (SELECT 1 FROM gdelt_gkg domain_row WHERE domain_row.id = payload.id)) AS pending,
                        (SELECT COUNT(*) FROM gdelt_processing_errors
                         WHERE resolved_at IS NULL AND dataset_type IN ('EVENTS', 'MENTIONS', 'GKG')) AS errors
                 FROM articles
+                """);
+        // Separate statements release each parallel anti-join's DSM before the next dataset.
+        // The enclosing REPEATABLE READ transaction still supplies one consistent report snapshot.
+        double pending = number("""
+                SELECT COUNT(*) FROM gdelt_event_payloads payload
+                WHERE NOT EXISTS (SELECT 1 FROM gdelt_events domain_row WHERE domain_row.id = payload.id)
+                """) + number("""
+                SELECT COUNT(*) FROM gdelt_mention_payloads payload
+                WHERE NOT EXISTS (SELECT 1 FROM gdelt_mentions domain_row WHERE domain_row.id = payload.id)
+                """) + number("""
+                SELECT COUNT(*) FROM gdelt_gkg_payloads payload
+                WHERE NOT EXISTS (SELECT 1 FROM gdelt_gkg domain_row WHERE domain_row.id = payload.id)
                 """);
         inventory(metrics, "articles", "inventory", "Artikel", value(stock, "articles"), "Artikel",
                 "Alle dauerhaft gespeicherten Artikel.", now, null);
@@ -85,7 +91,7 @@ public class StatisticsService {
                 "Unterschiedliche Artikel-Domains; keine Verlage oder rechtlich unabhängigen Quellen.", now, null);
         inventory(metrics, "signals", "inventory", "GDELT-Signale", value(stock, "signals"), "Signale",
                 "Persistierte GDELT-Domänenzeilen für Events, Mentions und GKG; keine Payload-Historie.", now, null);
-        inventory(metrics, "pendingPayloads", "processing", "Ausstehende Payloads", value(stock, "pending"), "Payloads",
+        inventory(metrics, "pendingPayloads", "processing", "Ausstehende Payloads", pending, "Payloads",
                 "Vorhandene Payloads ohne zugehörige Domänenzeile laut Pipeline-Health-View.", now, null);
         inventory(metrics, "processingErrors", "processing", "Offene Verarbeitungsfehler", value(stock, "errors"), "Fehler",
                 "Nicht aufgelöste GDELT-Verarbeitungsfehler laut Pipeline-Health-View.", now, null);

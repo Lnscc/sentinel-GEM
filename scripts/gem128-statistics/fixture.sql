@@ -1,6 +1,7 @@
 -- Synthetic, isolated snapshot-count fixture. Never apply to an application database.
 CREATE TABLE story_article_inputs (id BIGINT PRIMARY KEY, article_id BIGINT NOT NULL);
 CREATE TABLE story_snapshots (id BIGINT PRIMARY KEY, clustering_version_id BIGINT NOT NULL);
+CREATE TABLE story_snapshot_article_sets (snapshot_id BIGINT PRIMARY KEY REFERENCES story_snapshots(id), last_input_id BIGINT NOT NULL DEFAULT 0, article_ids BYTEA);
 CREATE TABLE story_snapshot_members (snapshot_id BIGINT, clustering_version_id BIGINT, article_input_id BIGINT);
 CREATE INDEX ON story_snapshot_members(snapshot_id);
 CREATE TABLE story_snapshot_retention (snapshot_id BIGINT PRIMARY KEY, article_id_deltas BIGINT[] NOT NULL, completed_at TIMESTAMPTZ);

@@ -308,6 +308,10 @@ class StorySnapshotRepository {
             throw new IllegalStateException(
                     "Snapshot member count differs from its canonical input");
         }
+        var articleSets = new SnapshotArticleSets(jdbcTemplate);
+        while (!articleSets.prepareBatch(snapshot.id(), 5000)) {
+            // Freeze the complete set in the same transaction as the immutable members.
+        }
         return snapshot;
     }
 
