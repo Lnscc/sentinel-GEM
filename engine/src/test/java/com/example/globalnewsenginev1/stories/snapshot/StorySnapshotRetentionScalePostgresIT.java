@@ -10,6 +10,9 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
@@ -275,38 +278,65 @@ class StorySnapshotRetentionScalePostgresIT {
         return service;
     }
 
-    private void compact(Instant cutoff, int cycle) {
+    private void compact(Instant cutoff, int cycle) throws InterruptedException {
         int batches = 0;
         int preparationBatches = 0;
+        int attempts = 0;
+        int yieldedBatches = 0;
+        int polls = 0;
         long maximumBatchMillis = 0;
         long maximumArchiveMillis = 0;
+        long maximumFailedAttemptMillis = 0;
         // Preparation-only calls consume the same five-poll budget as deletion calls.
         // The large BACKFILL baseline stays protected; incremental assignment pages cover changed inputs.
-        // Exercise that allowance without sleeping; this measures bounded work, not scheduler wall time.
-        for (int index = 0; index < 5 * MAX_BATCHES; index++) {
-            // Reconstruct each worker: all progress must survive a service/process restart.
-            var retention = new StorySnapshotRetention(jdbc, new DataSourceTransactionManager(dataSource),
-                    Duration.ZERO, BATCH_SIZE, MAX_BATCHES, Duration.ofSeconds(2), Duration.ofMillis(250), Duration.ofSeconds(5));
-            long started = System.nanoTime();
-            var batch = retention.compactBatch(version, cutoff);
-            long batchMillis = elapsed(started);
-            if (batch == null) break;
-            batches++;
-            if (batch.removedPairs() == 0 && batch.removedMembers() == 0 && !batch.complete()) preparationBatches++;
-            maximumBatchMillis = Math.max(maximumBatchMillis, batchMillis);
-            maximumArchiveMillis = Math.max(maximumArchiveMillis, batch.archiveMillis());
-            assertThat(batch.removedPairs()).isBetween(0, BATCH_SIZE);
-            assertThat(batch.removedMembers()).isBetween(0, BATCH_SIZE);
-            assertThat(batch.archiveMillis()).as("Archive preparation remains within the statement budget").isLessThan(2_000);
-            assertThat(batchMillis).as("Version lock and transaction including commit remain within the transaction budget").isLessThan(5_000);
-            if (!comparedDeletes && !batch.complete() && Boolean.getBoolean("it.retention.compare-delete")) {
-                compareDeletePlans(batch.snapshotId());
-                comparedDeletes = true;
+        // Normal poll gaps are simulated; after a yielded poll, wait the real production fixed delay.
+        polling:
+        for (int poll = 1; poll <= 5; poll++) {
+            boolean yielded = false;
+            for (int attempt = 1; attempt <= MAX_BATCHES; attempt++) {
+                // Reconstruct each worker: all progress must survive a service/process restart.
+                var retention = new StorySnapshotRetention(jdbc, new DataSourceTransactionManager(dataSource),
+                        Duration.ZERO, BATCH_SIZE, MAX_BATCHES, Duration.ofSeconds(2), Duration.ofMillis(250), Duration.ofSeconds(5));
+                long started = System.nanoTime();
+                StorySnapshotRetention.Batch batch;
+                try {
+                    batch = retention.compactBatch(version, cutoff);
+                } catch (QueryTimeoutException | CannotAcquireLockException | TransactionTimedOutException exception) {
+                    attempts++;
+                    yieldedBatches++;
+                    polls = poll;
+                    long failedMillis = elapsed(started);
+                    maximumFailedAttemptMillis = Math.max(maximumFailedAttemptMillis, failedMillis);
+                    samples.add(Map.of("phase", "cleanup-yield-" + cycle, "poll", poll, "attempt", attempt,
+                            "milliseconds", failedMillis, "error", exception.getClass().getSimpleName(),
+                            "message", String.valueOf(exception.getMessage())));
+                    System.out.printf("Retention scale yielded: cycle=%d poll=%d attempt=%d elapsedMs=%d reason=%s%n",
+                            cycle, poll, attempt, failedMillis, exception.getClass().getSimpleName());
+                    yielded = true;
+                    break; // This version resumes in the next poll; unused attempts are not carried forward.
+                }
+                if (batch == null) break polling;
+                attempts++;
+                polls = poll;
+                long batchMillis = elapsed(started);
+                batches++;
+                if (batch.removedPairs() == 0 && batch.removedMembers() == 0 && !batch.complete()) preparationBatches++;
+                maximumBatchMillis = Math.max(maximumBatchMillis, batchMillis);
+                maximumArchiveMillis = Math.max(maximumArchiveMillis, batch.archiveMillis());
+                assertThat(batch.removedPairs()).isBetween(0, BATCH_SIZE);
+                assertThat(batch.removedMembers()).isBetween(0, BATCH_SIZE);
+                assertThat(batch.archiveMillis()).as("Archive preparation remains within the statement budget").isLessThan(2_000);
+                assertThat(batchMillis).as("Version lock and transaction including commit remain within the transaction budget").isLessThan(5_000);
+                if (!comparedDeletes && !batch.complete() && Boolean.getBoolean("it.retention.compare-delete")) {
+                    compareDeletePlans(batch.snapshotId());
+                    comparedDeletes = true;
+                }
+                samples.add(Map.of("phase", "cleanup-" + cycle, "milliseconds", batchMillis,
+                        "archiveMilliseconds", batch.archiveMillis(),
+                        "poll", poll, "snapshot", batch.snapshotId(), "removedPairs", batch.removedPairs(),
+                        "removedMembers", batch.removedMembers(), "complete", batch.complete()));
             }
-            samples.add(Map.of("phase", "cleanup-" + cycle, "milliseconds", batchMillis,
-                    "archiveMilliseconds", batch.archiveMillis(),
-                    "poll", index / MAX_BATCHES + 1, "snapshot", batch.snapshotId(), "removedPairs", batch.removedPairs(),
-                    "removedMembers", batch.removedMembers(), "complete", batch.complete()));
+            if (yielded && poll < 5) Thread.sleep(60_000);
         }
         long backlog = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM story_processing_runs run
@@ -320,7 +350,8 @@ class StorySnapshotRetentionScalePostgresIT {
                 """, Long.class, version, ts(cutoff), version);
         samples.add(Map.of("phase", "cleanup-budget-" + cycle, "batches", batches,
                 "preparationBatches", preparationBatches,
-                "polls", (batches + MAX_BATCHES - 1) / MAX_BATCHES, "eligibleBacklog", backlog,
+                "attempts", attempts, "yieldedBatches", yieldedBatches, "polls", polls, "eligibleBacklog", backlog,
+                "maximumFailedAttemptMilliseconds", maximumFailedAttemptMillis,
                 "maximumBatchMilliseconds", maximumBatchMillis, "maximumArchiveMilliseconds", maximumArchiveMillis));
         assertThat(backlog).as("Cleanup must keep up within five configured polls per input cycle").isZero();
     }
@@ -504,7 +535,7 @@ class StorySnapshotRetentionScalePostgresIT {
         report.put("resources", "PostgreSQL and Java cgroup bounds must be recorded with the invocation; JVM max heap bytes="
                 + Runtime.getRuntime().maxMemory() + "; available processors=" + Runtime.getRuntime().availableProcessors());
         report.put("cleanupBudget", "At most five simulated one-minute polls of " + MAX_BATCHES + " batches of " + BATCH_SIZE
-                + " per input cycle, including preparation-only calls with no deletes; age eligibility accelerated to0 for the fixture; production2s statement/250ms lock/5s transaction timeouts");
+                + " per input cycle, including preparation-only and failed calls; a yield skips the rest of that poll and waits60s before the next, other poll gaps are simulated; age eligibility accelerated to0 for the fixture; production2s statement/250ms lock/5s transaction timeouts");
         report.put("samples", samples);
         report.put("requests", requests);
         report.put("phases", meters.find("stories.snapshot.phase.latency").timers().stream()
