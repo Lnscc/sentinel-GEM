@@ -255,6 +255,10 @@ unterliegt denselben Zeitgrenzen und speichert ihren Fortschritt zwischen Batche
 Sie schreibt keine teilweise sichtbare Artikelstatistik.
 Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
 statt fuer jeden Batch den gesamten verbleibenden Snapshot erneut einzulesen.
+Je SQL-Statement werden hoechstens 1.000 Mitglieder geloescht, damit die
+zeilenweisen Fremdschluesselpruefungen das Statementbudget einhalten koennen.
+Die Teilabfragen teilen sich dieselbe Transaktion mit weiterhin hoechstens
+5.000 Mitgliedern und fuenf Sekunden Budget; ein Fehler rollt alle Teile zurueck.
 Migration V40 ergaenzt unter PostgreSQL einen abdeckenden Index auf
 `story_article_inputs (id) INCLUDE (article_id)` fuer Archivierung und Statistik.
 Der Index wird beim Anwendungsstart transaktional aufgebaut; er aendert keine

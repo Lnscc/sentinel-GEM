@@ -217,6 +217,17 @@ class StorySnapshotRetention {
     }
 
     private int deleteMembers(long snapshot) {
+        int removed = 0;
+        while (removed < batchSize) {
+            int limit = Math.min(1000, batchSize - removed);
+            int chunk = deleteMemberChunk(snapshot, limit);
+            removed += chunk;
+            if (chunk < limit) break;
+        }
+        return removed;
+    }
+
+    private int deleteMemberChunk(long snapshot, int limit) {
         return jdbc.update("""
                 DELETE FROM story_snapshot_members target
                 USING (
@@ -240,7 +251,7 @@ class StorySnapshotRetention {
                     LIMIT ?
                 ) doomed
                 WHERE target.ctid = doomed.ctid
-                """, snapshot, batchSize);
+                """, snapshot, limit);
     }
 
     record Batch(long snapshotId, int removedPairs, int removedMembers, boolean complete,

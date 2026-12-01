@@ -668,6 +668,73 @@ class StorySnapshotServicePostgresIT {
     }
 
     @Test
+    void secondMemberChunkFailureRollsBackTheWholeBatchAndRetryKeepsTheAggregateLimit() {
+        activateIncrementalVersion();
+        insertReadyInput(VERSION_24_ELIGIBILITY, "a", vector(1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24_ELIGIBILITY, "b", vector(0, 1), effectiveAt, null);
+        long version = versionId(VERSION_24_ELIGIBILITY);
+        var timestamp = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO articles(canonical_url, url_hash, domain, first_seen_at, created_at, updated_at)
+                SELECT 'https://chunks.example/' || n, repeat(md5('chunk:' || n), 2),
+                       'chunks.example', ?, ?, ? FROM generate_series(1, 5005) n
+                """, timestamp, timestamp, timestamp);
+        jdbc.update("""
+                INSERT INTO story_article_inputs(clustering_version_id, article_id, article_ref,
+                    effective_at, effective_at_source, title_usability, article_input_fingerprint,
+                    embedding_status, current_marker, created_at)
+                SELECT ?, article.id, article.url_hash, ?, 'FIRST_SEEN_AT', 'TITLE_MISSING',
+                       repeat(md5('chunk-input:' || n), 2), 'NOT_REQUIRED', 1, ?
+                FROM generate_series(1, 5005) n
+                JOIN articles article ON article.url_hash = repeat(md5('chunk:' || n), 2)
+                """, version, timestamp, timestamp);
+        var failed = prepareRetentionWork(StorySnapshotService.RunMode.INCREMENTAL);
+        long snapshot = failed.snapshot().id();
+        new StorySnapshotRepository(jdbc).failRun(failed.run(), 1, clock.instant());
+        advance(Duration.ofMinutes(1));
+        insertReadyInput(VERSION_24_ELIGIBILITY, "c", vector(1, 0), effectiveAt, null);
+        assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        long otherMembers = jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_members WHERE snapshot_id <> ?",
+                Long.class, snapshot);
+        assertThat(prepareRetentionArchive(version)).isEqualTo(snapshot);
+        jdbc.execute("CREATE SEQUENCE member_delete_statement_attempts");
+        jdbc.execute("""
+                CREATE FUNCTION fail_second_member_chunk() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF nextval('member_delete_statement_attempts') = 2 THEN
+                        RAISE EXCEPTION 'Injected failure in second member chunk';
+                    END IF;
+                    RETURN NULL;
+                END $$
+                """);
+        jdbc.execute("""
+                CREATE TRIGGER fail_second_member_chunk BEFORE DELETE ON story_snapshot_members
+                FOR EACH STATEMENT EXECUTE FUNCTION fail_second_member_chunk()
+                """);
+        assertThatThrownBy(() -> retention(5000).compactBatch(version, clock.instant().plusSeconds(1)))
+                .isInstanceOf(DataAccessException.class).hasMessageContaining("Injected failure in second member chunk");
+        // Sequence changes survive rollback, proving that the first DELETE actually preceded the failure.
+        assertThat(jdbc.queryForObject("SELECT last_value FROM member_delete_statement_attempts", Long.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_members WHERE snapshot_id = ?",
+                Long.class, snapshot)).isEqualTo(5007);
+        assertThat(new StorySnapshotRepository(jdbc).isCompacted(snapshot)).isFalse();
+        assertThat(new StorySnapshotRetentionPreparation(jdbc).isComplete(snapshot)).isTrue();
+        assertThat(new SnapshotArticleSets(jdbc).isComplete(snapshot)).isTrue();
+        assertVersionLockAvailable(version);
+        jdbc.execute("DROP TRIGGER fail_second_member_chunk ON story_snapshot_members");
+        var first = retention(5000).compactBatch(version, clock.instant().plusSeconds(1));
+        assertThat(first.removedMembers()).isEqualTo(5000);
+        assertThat(first.complete()).isFalse();
+        var last = retention(5000).compactBatch(version, clock.instant().plusSeconds(1));
+        assertThat(last.removedMembers()).isEqualTo(7);
+        assertThat(last.complete()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_members WHERE snapshot_id = ?",
+                Long.class, snapshot)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_members WHERE snapshot_id <> ?",
+                Long.class, snapshot)).isEqualTo(otherMembers);
+    }
+
+    @Test
     void existingPartialArchiveContinuesWithoutNewPreparation() {
         var failed = prepareSupersededFailedRetentionCandidate();
         long version = versionId(VERSION_24_ELIGIBILITY);

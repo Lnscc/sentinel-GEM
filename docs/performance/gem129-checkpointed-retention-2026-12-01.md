@@ -102,3 +102,30 @@ Die Ergebnisse der wiederholten Publikations-/Speicherpruefung und der folgenden
 Live-Abnahme werden mit CI- und Commitnachweis in
 [GEM-129](https://linear.app/sentinel-gem/issue/GEM-129/live-datenabruf-und-story-verarbeitung-nach-heap-absturzen)
 dokumentiert. Ein bestandener Statistiktest allein schliesst dieses Ticket nicht.
+
+## Begrenzung der Member-Loeschstatements
+
+Die separate 350k-Pruefung erreichte sieben Publikationen und drei fertige
+Archive; Vorbereitung benoetigte jeweils fuenf Calls, maximal 97 ms. Spaeter
+ueberschritt ein 5.000er-Member-DELETE das 2s-Statementbudget waehrend nativer
+Wartung. Ein zweiter Lauf mit korrektem Yield und echten 60s-Pausen scheiterte
+ebenfalls: nach 345.000 committeten Memberloeschungen blieb der letzte Block
+offen. PostgreSQL nannte jeweils die zeilenweise Fremdschluesselpruefung gegen
+`story_pair_decisions(snapshot_id, left_article_input_id)` als SQL-Kontext.
+1.971 API-Proben dieses Laufs lieferten dennoch saemtlich HTTP 200.
+
+Die Member-Loeschung verwendet deshalb maximal 1.000 Zeilen je Statement und
+aggregiert weiterhin hoechstens 5.000 innerhalb derselben 5s-Transaktion. Alle
+Schutzpraedikate und das 32er-Pollbudget bleiben erhalten. Eine native Regression
+erzwingt einen Fehler im zweiten Teilstatement: vorheriger Teil und Archivmarker
+rollen vollstaendig zurueck, frueher committete Vorbereitung bleibt erhalten.
+Der Retry loescht 5.000 und anschliessend sieben Zeilen; fremde geschuetzte
+Snapshotmitglieder bleiben unveraendert. Fuenf gezielte native Faelle bestanden.
+Die vollstaendige Lastabnahme dieses Schritts wird gesondert in GEM-129 belegt.
+
+Die Speicherfixture beschleunigt Altersfreigaben auf null und simuliert normale
+Pollpausen. Nur nach Yield wartet sie tatsaechlich 60 Sekunden. Ihre nativen
+Wartungs-Overrides verwenden historisch 270.000 als absolute Loeschschwelle und
+5.500.000 als Insertschwelle. Das bildet die aktuelle, geschaetzt 55 Millionen
+Zeilen grosse Live-Historie und deren Wartungsdauer nicht vollstaendig nach;
+groessere Indizes und der reale Scheduler bleiben Grenzen dieser Fixture.

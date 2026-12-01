@@ -71,6 +71,7 @@ class StorySnapshotRetentionScalePostgresIT {
         administration.execute("CREATE SCHEMA " + schema);
         dataSource = source(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema);
         jdbc = new JdbcTemplate(dataSource);
+        boolean completed = false;
         try {
             Flyway.configure().dataSource(dataSource).locations("classpath:db/migration")
                     .schemas(schema).defaultSchema(schema).load().migrate();
@@ -141,11 +142,16 @@ class StorySnapshotRetentionScalePostgresIT {
                     SELECT COUNT(*) FROM story_memberships WHERE current_marker = 1 AND valid_from_run_id = ?
                     """, Long.class, baselineRun)).as("Unchanged logical memberships retain their original evidence")
                     .isEqualTo(INPUTS - 4);
+            completed = true;
         } finally {
             try {
                 writeReport();
             } finally {
-                administration.execute("DROP SCHEMA " + schema + " CASCADE");
+                if (!completed && Boolean.getBoolean("it.retention.keep-failed-fixture")) {
+                    System.out.printf("Retention scale kept failed fixture: schema=%s%n", schema);
+                } else {
+                    administration.execute("DROP SCHEMA " + schema + " CASCADE");
+                }
             }
         }
     }
