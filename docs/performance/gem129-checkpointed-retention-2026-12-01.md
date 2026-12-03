@@ -156,3 +156,33 @@ waehrend ein zweiter normaler Task erst nach Freigabe auf demselben Standardthre
 ausgefuehrt wird. Beide Scheduler haben genau einen Thread. Der gezielte Test ist
 gruen; reale Datenbank-I/O-Konkurrenz und der Nettoabbau werden separat live
 abgenommen. Die SQL-/Archivschutzlogik wurde fuer diesen Folgefix nicht geaendert.
+
+## 3. Dezember: exakte Zaehlung aktueller Artikelmitgliedschaften
+
+`assignedArticles` verwendet bei unveraendertem Join und Filter jetzt `COUNT(*)`.
+`uq_story_memberships_current` erlaubt je Version und `current_marker = 1` nur
+eine Mitgliedschaft pro Artikelreferenz. Artikel-ID und Referenz sind `NOT NULL`
+und ueber einen zusammengesetzten Fremdschluessel an `articles(id, url_hash)`
+gebunden. Der Artikelprimaerschluessel ordnet jeder ID genau eine Referenz zu;
+der Stories-Primaerschluessel verhindert eine Vervielfachung im Join. Damit ist
+die bisherige DISTINCT-Zaehhlung exakt gleichwertig. Diese Constraints und ihre
+Validierung wurden auch in der Live-Datenbank geprueft.
+
+Ein einmaliges `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` fuer Version 4 lief am
+3. Dezember von 22:43:18 bis 22:43:21 UTC mit einem Sessionlimit von 15 Sekunden.
+Es ueberlappte mit dem seit 22:42:36 UTC laufenden GKG-Vacuum; CPU-/RAM-Grenzen
+blieben unveraendert. PostgreSQL meldete 2.459905 Sekunden Ausfuehrungszeit,
+54.558 ms Planung und keinen Timeout oder Shared-Memory-Fehler. Der Parallel
+Hash Join verwendete zwei Worker, einen Batch und 10.912 kB Hashspeicher.
+Die Join-Ausgabe betrug im Plan gerundet 141.502 Zeilen je drei
+Loops; der exakte skalare COUNT-Wert wird von EXPLAIN nicht ausgegeben.
+Die Abfrage las 29.234 Shared-Bloecke bei 125 Treffern und meldete 6.328 dirty
+sowie 3.178 geschriebene Bloecke.
+
+Der bisherige Plain-Plan verwendete einen Nested Loop ueber den Artikelindex
+aktueller Mitgliedschaften mit Versionsfilter und einzelnen Stories-Zugriffen.
+Der neue Plan verwendet sequentielle Scans, Parallel Hash Join und partielle
+Aggregation; seine geschaetzten Gesamtkosten sanken von 88.217 auf 35.743.
+Die alte Abfrage wurde unter Live-Last nicht erneut ausgefuehrt. Dieser einzelne
+Abfragebeleg beweist weder einen bestandenen vollstaendigen Statistikabruf noch
+eine generelle Laufzeitgarantie unter anderer Last.

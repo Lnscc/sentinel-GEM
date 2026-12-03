@@ -146,8 +146,9 @@ public class StatisticsService {
                 """, version);
         inventory(metrics, "countries", "stories", "Länder", countries, "Länder",
                 "Unterschiedliche Ländercodes der primären Orte nicht ersetzter Stories der sichtbaren Version.", now, missing);
+        // Unique current refs plus the non-null article ID/ref FK give one row per article/version.
         Double members = version == null ? null : number("""
-                SELECT COUNT(DISTINCT member.article_id) FROM story_memberships member
+                SELECT COUNT(*) FROM story_memberships member
                 JOIN stories story ON story.id = member.story_id
                 WHERE member.clustering_version_id = ? AND member.current_marker = 1
                   AND story.state <> 'SUPERSEDED'
