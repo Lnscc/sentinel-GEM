@@ -65,13 +65,23 @@ public class StatisticsService {
         Period period = new Period(start, end);
         List<Metric> metrics = new ArrayList<>();
         Map<String, Object> stock = jdbc.queryForMap("""
-                SELECT COUNT(*) AS articles, COUNT(DISTINCT domain) AS sources,
+                SELECT COUNT(*) AS articles,
                        (SELECT COUNT(*) FROM gdelt_events)
                          + (SELECT COUNT(*) FROM gdelt_mentions)
                          + (SELECT COUNT(*) FROM gdelt_gkg) AS signals,
                        (SELECT COUNT(*) FROM gdelt_processing_errors
                         WHERE resolved_at IS NULL AND dataset_type IN ('EVENTS', 'MENTIONS', 'GKG')) AS errors
                 FROM articles
+                """);
+        // Visit each distinct index value once; the final NULL sentinel does not count.
+        Double sources = number("""
+                WITH RECURSIVE domains(domain) AS (
+                    (SELECT MIN(domain) FROM articles)
+                    UNION ALL
+                    SELECT (SELECT MIN(article.domain) FROM articles article WHERE article.domain > domains.domain)
+                    FROM domains WHERE domains.domain IS NOT NULL
+                )
+                SELECT COUNT(domain) FROM domains
                 """);
         // Separate statements release each parallel anti-join's DSM before the next dataset.
         // The enclosing REPEATABLE READ transaction still supplies one consistent report snapshot.
@@ -87,7 +97,7 @@ public class StatisticsService {
                 """);
         inventory(metrics, "articles", "inventory", "Artikel", value(stock, "articles"), "Artikel",
                 "Alle dauerhaft gespeicherten Artikel.", now, null);
-        inventory(metrics, "sources", "inventory", "Quellen", value(stock, "sources"), "Domains",
+        inventory(metrics, "sources", "inventory", "Quellen", sources, "Domains",
                 "Unterschiedliche Artikel-Domains; keine Verlage oder rechtlich unabhängigen Quellen.", now, null);
         inventory(metrics, "signals", "inventory", "GDELT-Signale", value(stock, "signals"), "Signale",
                 "Persistierte GDELT-Domänenzeilen für Events, Mentions und GKG; keine Payload-Historie.", now, null);
