@@ -98,6 +98,22 @@ class StatisticsServiceTests {
     }
 
     @Test
+    void sourceCountMatchesDistinctForNullsEmptyStringsUnicodeAndDuplicates() {
+        assertValue(service.report(null, null), "sources", 0);
+        jdbc.update("INSERT INTO articles VALUES (1, NULL, ?), (2, NULL, ?)", NOW, NOW);
+        assertValue(service.report(null, null), "sources", 0);
+        long id = 3;
+        for (String domain : new String[]{"", "", "münchen.test", "東京.test", "münchen.test", "é.test", "e.test"}) {
+            jdbc.update("INSERT INTO articles VALUES (?, ?, ?)", id++, domain, NOW);
+        }
+        double reference = jdbc.queryForObject("SELECT COUNT(DISTINCT domain) FROM articles", Double.class);
+        assertThat(reference).isEqualTo(5);
+        var report = service.report(null, null);
+        assertValue(report, "sources", reference);
+        assertValue(report, "articles", 9);
+    }
+
+    @Test
     void countsCurrentInventoryAndPeriodWorkWithoutMixingVersionsOrBoundaryTimes() {
         jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible', 'ACTIVE'), (2, 'other', 'SHADOW')");
         jdbc.update("INSERT INTO articles VALUES (1, 'one.test', '2026-11-17T12:00:00Z'), (2, 'one.test', '2026-11-18T11:00:00Z'), (3, 'two.test', '2026-11-18T12:00:00Z')");

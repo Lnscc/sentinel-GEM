@@ -186,3 +186,37 @@ Aggregation; seine geschaetzten Gesamtkosten sanken von 88.217 auf 35.743.
 Die alte Abfrage wurde unter Live-Last nicht erneut ausgefuehrt. Dieser einzelne
 Abfragebeleg beweist weder einen bestandenen vollstaendigen Statistikabruf noch
 eine generelle Laufzeitgarantie unter anderer Last.
+
+## 3. Dezember: exakte Domainzaehlung mit Indexspruengen
+
+Der kombinierte Artikelbestand und `COUNT(DISTINCT domain)` zwang die
+Bestandsabfrage zum vollstaendigen Domainindex-Durchlauf. Der Artikelbestand
+wird deshalb ohne DISTINCT gezaehlt; eine getrennte rekursive MIN-Abfrage
+bestimmt die Quellen innerhalb derselben REPEATABLE-READ-Transaktion und des
+unveraenderten Requestbudgets. Nach dem kleinsten Domainwert sucht sie jeweils
+den kleinsten strikt groesseren Wert im vorhandenen `idx_articles_domain`.
+Der abschliessende NULL-Marker wird nicht gezaehlt. Leere Tabellen und nur NULL
+ergeben null Quellen; Leerstrings werden gezaehlt. MIN, Vergleich und DISTINCT
+verwenden dieselbe Spaltencollation; live ist sie deterministisch, die Spalte
+NOT NULL. Die Regression prueft zusaetzlich NULL, Leerstrings, nicht-ASCII-Werte
+und Duplikate gegen eine unabhaengige COUNT-DISTINCT-Referenz.
+
+Am 3. Dezember von 23:19:25 bis 23:19:33 UTC wurden beide isolierten Varianten
+je einmal mit `EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` unter derselben lesenden
+REPEATABLE-READ-Transaktion und je 15 Sekunden Statementlimit gemessen:
+
+| Messwert | COUNT(DISTINCT domain) | Rekursive MIN-Abfrage |
+| --- | ---: | ---: |
+| Ausfuehrung | 8.011733 s | 0.136136 s |
+| Heap Fetches | 282.418 | 876 |
+| Shared Hits | 251.108 | 30.285 |
+| Shared Reads | 12.831 | 98 |
+
+Die alte Variante las 739.962 Indexzeilen; die Rekursion erzeugte 9.530 Zeilen,
+also 9.529 Domains plus NULL-Endmarker. Beide Messungen blieben im Limit.
+Die alte Variante lief zuerst und waermte den Cache fuer die neue: Der reine
+Laufzeitquotient ist deshalb kein isolierter Kaltcache-Vergleich. Das Ueberspringen
+gleicher Indexwerte und die geringere Zahl von Heap Fetches sind im Plan belegt.
+Ein exakter skalarer COUNT wird von EXPLAIN nicht ausgegeben; die Gleichwertigkeit
+folgt aus der Abfragesemantik. Dieser Einzelabfragebeleg ersetzt weiterhin keine
+vollstaendige Live-Abnahme der Statistik-API unter normaler Pipeline und Wartung.
