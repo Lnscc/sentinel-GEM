@@ -8,7 +8,7 @@ export default function App() {
   const isStatistics = /^\/statistics\/?$/.test(window.location.pathname);
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100dvh", minWidth: 0, overflow: "hidden" }}>
+    <Box sx={{ display: "flex", flexDirection: "column", height: isExplore || isStatistics ? "100dvh" : "auto", minHeight: "100dvh", minWidth: 0, "@media (min-width:800px) and (min-height:600px)": { height: "100dvh", overflow: "hidden" } }}>
       <Box component="header" sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: { xs: 2, sm: 4 }, rowGap: 1, minHeight: 60, px: { xs: 2, sm: 3, md: 4 }, py: 1, bgcolor: "background.paper", borderBottom: 1, borderColor: "divider", flexShrink: 0 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
           <Box aria-hidden="true" sx={{ display: "grid", placeItems: "center", width: 28, height: 28, borderRadius: "9px", bgcolor: "primary.main", color: "common.white", fontWeight: 800 }}>S</Box>
@@ -22,7 +22,7 @@ export default function App() {
             display: "inline-flex",
             alignItems: "center",
             justifyContent: "center",
-            minHeight: 40,
+            minHeight: 44,
             px: 1.75,
             borderRadius: 1,
             color: "text.secondary",

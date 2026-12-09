@@ -35,8 +35,12 @@ npm run test:ui
 ```
 
 The browser checks run against a local Vite server with deterministic API data
-and a local map style. They cover desktop widths from 800 to 1600 CSS pixels,
-long content, filters, keyboard selection, map controls, details, and error states.
+and a local map style. They cover smartphone/tablet widths of 360, 390 and 768
+CSS pixels and desktop widths from 800 to 1600 pixels, long content, filters,
+touch and keyboard selection, map controls, details, orientation changes and
+error states. Below 800 pixels wide or 600 pixels high (including phone landscape),
+the Lagebild stacks its map and events with page scrolling; closing details
+restores the previous position.
 Failure screenshots are written to `test-results`.
 
 ## Production build

@@ -26,6 +26,10 @@ const theme = createTheme({
     overline: { color: "#647269", fontSize: "0.78rem", fontWeight: 700, letterSpacing: "0.08em" },
   },
   shape: { borderRadius: 12 },
+  components: {
+    MuiButton: { styleOverrides: { root: { minHeight: 44 } } },
+    MuiInputBase: { styleOverrides: { root: { "@media (pointer:coarse)": { fontSize: "1rem", minHeight: 44 } } } },
+  },
 });
 
 createRoot(document.getElementById("root")!).render(
