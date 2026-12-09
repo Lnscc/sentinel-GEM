@@ -90,7 +90,7 @@ test("Artikel ohne Story öffnen und Fehler der Recherche wiederholen", async ({
   await page.route("**/api/explore/countries?**", (route) => route.fulfill({
     json: [{ code: "GM", name: "Deutschland" }],
   }));
-  await page.route("**/api/explore/articles?**", (route) => fail
+  await page.route("**/api/explore/articles**", (route) => fail
     ? route.fulfill({ status: 500, json: {} })
     : route.fulfill({
         json: {

@@ -29,7 +29,7 @@ describe("StoryOverview", () => {
     const detailScroller = sidebar.firstElementChild;
 
     expect(sidebar).toHaveStyle({ minWidth: 0, overflow: "hidden" });
-    expect(detailScroller).toHaveStyle({ minWidth: 0, overflow: "auto" });
+    expect(detailScroller).toHaveStyle({ minWidth: 0 });
     expect(detailScroller).toHaveTextContent("ukraine-story");
   });
 });

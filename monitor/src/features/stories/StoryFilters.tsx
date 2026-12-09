@@ -27,7 +27,7 @@ export default function StoryFilters({ filters, countries, error, onChange, onRe
         sx={{ flex: "1 1 200px", minWidth: 0 }}
         renderInput={(params) => <TextField {...params} error={Boolean(error)} helperText={error} label="Land" placeholder="Alle Länder" size="small" />}
       />
-      <TextField select label="Zeitraum" size="small" value={filters.hours} onChange={(event) => set("hours", event.target.value)} sx={{ width: 180, flexShrink: 0 }}>
+      <TextField select label="Zeitraum" size="small" value={filters.hours} onChange={(event) => set("hours", event.target.value)} sx={{ flex: "1 1 180px", minWidth: 0 }}>
         <MenuItem value="24">Letzte 24 Stunden</MenuItem><MenuItem value="12">Letzte 12 Stunden</MenuItem><MenuItem value="6">Letzte 6 Stunden</MenuItem>
       </TextField>
       <Button type="button" onClick={onReset}>Filter löschen</Button>

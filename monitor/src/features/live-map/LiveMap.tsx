@@ -107,8 +107,14 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
     globalCamera.current = initialBounds ? undefined : cameraPosition(map);
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     map.getCanvas().setAttribute("aria-label", "Interaktive Weltkarte der aktuellen Ereignisse");
+    let lastCamera = initialCamera;
+    // Resizing also emits moveend; keep the selected story and filter on rotation.
+    map.on("resize", () => { lastCamera = cameraPosition(map); });
     const reportBounds = () => {
-      if (resetting.current || cameraPosition(map) === globalCamera.current) return;
+      const camera = cameraPosition(map);
+      const unchanged = camera === lastCamera;
+      lastCamera = camera;
+      if (resetting.current || camera === globalCamera.current || unchanged) return;
       globalCamera.current = undefined;
       const bounds = map.getBounds();
       onBoundsChange(normalizeBounds({ west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() }));
@@ -296,7 +302,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
   useEffect(() => { void renderMarkersRef.current?.(); }, [selectedId]);
 
   return <>
-    <Box ref={container} sx={{ position: "absolute", inset: 0, "& .maplibregl-map": { fontFamily: "inherit" } }} />
+    <Box ref={container} sx={{ position: "absolute", inset: 0, fontFamily: "inherit", "@media (pointer:coarse)": { "& .maplibregl-ctrl-group button": { width: 44, height: 44 } } }} />
     {markerError && <Alert severity="error" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenbilder konnten nicht geladen werden. {markerError}</Alert>}
   </>;
 }
