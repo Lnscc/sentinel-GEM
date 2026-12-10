@@ -814,7 +814,8 @@ class StorySnapshotServicePostgresIT {
             assertThat(retryRepository.findRetryableSnapshot(version, StorySnapshotService.RunMode.INCREMENTAL,
                     clock.instant(), Duration.ofMinutes(30)).orElseThrow().snapshot().id())
                     .isEqualTo(failed.snapshot().id());
-            assertThat(retention(1).compactBatch(version, clock.instant().plusSeconds(1))).isNull();
+            assertThatThrownBy(() -> retention(1).compactBatch(version, clock.instant().plusSeconds(1)))
+                    .isInstanceOf(org.springframework.dao.CannotAcquireLockException.class);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_retention", Integer.class)).isZero();
             connection.rollback();
         }

@@ -40,6 +40,8 @@ HTTP 200 liefert:
   `scope`, `definition`, `from`, `to` und `unavailableReason`.
 - `recentRuns`: jüngste Import- und Story-Läufe im Bezugszeitraum mit
   `kind`, `status`, `startedAt` und optionalem `completedAt`.
+- `operations`: separat im Hintergrund erfasste Betriebsmessungen; der
+  Statistikabruf führt dafür keine weiteren Datenbank- oder Dateisystemabfragen aus.
 
 `scope` unterscheidet `INVENTORY` (aktuell persistierter Bestand unabhaengig vom
 gewaehlten Zeitraum; bis zur Bereinigung kann er bereits abgelaufene Datensaetze
@@ -123,3 +125,66 @@ fehlende Werte und leere Laufhistorien werden getrennt dargestellt.
 Die Postman-Sammlung `docs/postman/Statistics-API.postman_collection.json`
 enthält Vertragsprüfungen für HTTP 200, 400 und einen optionalen 503-Test
 gegen eine gezielt nicht verfügbare Testdatenbank.
+
+## Speicher, Bereinigung und Aktualität
+
+`operations` enthält `measuredAt`, `lastAttemptAt`, `unavailableReason`, `stale`,
+`metrics`, `storageHistory` und `cleanups`. Der eigene Scheduler misst standardmäßig
+alle fünf Minuten, erstmals fünf Sekunden nach dem Start. Jede Datenbankprobe hat
+ein eigenes Transaktions- und Abfragelimit von zwei Sekunden. Fehler einzelner
+Messquellen ergeben fehlende Werte mit Begründung; die übrigen Quellen und die
+bisherigen Statistiken bleiben verfügbar. Der Stand ist nach 15 Minuten veraltet.
+Vor der ersten Messung sind Messzeitpunkt und Werte unbekannt. Bei einem Fehler
+der Messwertspeicherung bleibt der letzte verfügbare Stand mit Fehlerhinweis sichtbar.
+
+Die Betriebskennzahlen verwenden dieselbe `Metric`-Struktur mit `scope: INVENTORY`.
+`to` bezeichnet ihren eigenen Messzeitpunkt, unabhängig vom ausgewählten Zeitraum.
+`group: storage` enthält physische Datenbank- und Datenträgergrößen in Bytes bzw.
+Prozent; der Monitor formatiert Bytes mit binären Einheiten (KiB, MiB, GiB).
+`group: freshness` enthält das Alter des letzten erfolgreichen Imports und
+Story-Laufs in Sekunden zum Messzeitpunkt; `from` nennt den Abschlusszeitpunkt.
+Die Story-Aktualität gilt ausschließlich für die sichtbare ACTIVE-Version.
+Fehlende frühere Läufe werden nicht als Alter null dargestellt.
+
+Die Datenbankgröße gilt für die verbundene Datenbank. Die Aufteilung in
+Tabellendaten einschließlich TOAST, Tabellen- und TOAST-Indizes und Datenbank-Rest
+bildet eine Sicht; die fachlichen Kategorien GDELT, Artikel/Inputs, Embeddings,
+Stories/Snapshots und weitere Daten bilden eine zweite Sicht auf dieselbe Größe.
+Diese beiden Aufteilungen dürfen nicht addiert werden. Jede Nutzertabelle wird
+genau einmal berücksichtigt, TOAST-Relationen nicht nochmals als eigene Tabelle.
+Systemkataloge, Sequenzen und andere Dateien bleiben im Restanteil nachvollziehbar.
+Parallele Schreibvorgänge können die physischen Größen während der Messung ändern;
+eine rechnerisch negative Restgröße wird deshalb als unbekannt ausgewiesen.
+
+`storageHistory` enthält Messzeitpunkte und nullable `databaseBytes`,
+`diskTotalBytes`, `diskUsedBytes`, `diskAvailableBytes`. Migration V47 speichert
+Messstände in `statistics_samples`, löscht bei jeder erfolgreichen Speicherung
+Einträge vor dem Sieben-Tage-Fenster und übernimmt vorhandene Messpunkte nach
+Neustarts. Die API schneidet alte Historienpunkte auch bei ausgefallener Erfassung
+am aktuellen Fenster ab. Es gibt keine Rückrechnung vor Beginn der Erfassung.
+Diagrammlinien bleiben bei fehlenden Werten oder Lücken über 15 Minuten offen;
+die Tabelle nennt alle vorhandenen Messwerte.
+
+`cleanups` unterscheidet den konfigurierten Aktivierungszustand, den Messzeitpunkt,
+den letzten gespeicherten Erfolg (`lastSuccessAt`), bereinigungsfähige
+(`eligible`) und geschützte (`protectedRows`) Datensätze sowie begrenzte
+Messungen (`capped`). Einheit, Auswahl und Schutzgründe stehen in `definition`.
+Begrenzte Zählungen sind Untergrenzen, keine exakten Gesamtrückstände. Ein
+erfolgreicher Lauf bedeutet einen fehlerfrei abgeschlossenen begrenzten
+Jobdurchlauf einschließlich Leerlauf, keine Zusicherung eines leeren Rückstands.
+Erfolge stehen dauerhaft in `statistics_cleanup_runs`; fehlende frühere
+Erfassungen werden nicht rekonstruiert. Gelöschte Zeilen und innerhalb PostgreSQL
+wiederverwendbarer Platz bedeuten keine physische Rückgabe an das Dateisystem.
+
+### Datenträger-Messpfad
+
+`statistics.database-disk-path` / `STATISTICS_DATABASE_DISK_PATH` muss ausdrücklich
+auf das Dateisystem der PostgreSQL-Daten zeigen. Ohne Pfad oder bei fehlenden
+Rechten sind Datenträgerwerte unbekannt; das Engine-Dateisystem wird nie als Ersatz
+verwendet. Compose bindet dafür das PostgreSQL-Volume zusätzlich **nur lesbar**
+unter `/var/lib/sentinel-postgres` in die Engine ein. Außerhalb von Compose ist ein
+entsprechender lesender Mount bzw. ein bestätigter Pfad auf demselben Datenträger
+einzurichten. Bei einer entfernten Datenbank ist ein lokaler Engine-Pfad ungeeignet.
+Die Messung meldet das gesamte Dateisystem einschließlich anderer Dateien;
+verfügbarer Platz bezeichnet den für den Messprozess nutzbaren Platz und kann
+wegen reservierter Blöcke von Gesamtkapazität minus Belegung abweichen.

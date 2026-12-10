@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import RecentProcessingRuns from "./RecentProcessingRuns";
 import StatisticSection from "./StatisticSection";
+import OperationsStatistics from "./OperationsStatistics";
 import { formatTimestamp, type StatisticsReport } from "./statisticsTypes";
 
 export default function StatisticsPage() {
@@ -65,6 +66,7 @@ export default function StatisticsPage() {
           <StatisticSection title="Zeitraum" description="Gespeicherte Messwerte im gewählten Zeitraum. Die jeweilige Definition benennt das maßgebliche Ereignis." metrics={report.metrics.filter((metric) => metric.scope === "PERIOD")} />
           <StatisticSection title="Laufzeit" description="Messwerte seit Beginn der jeweiligen Erfassung in dieser Engine-Instanz. Sie werden bei einem Neustart zurückgesetzt und sind keine historischen Zeitraumwerte." metrics={report.metrics.filter((metric) => metric.scope === "RUNTIME")} />
           <RecentProcessingRuns runs={report.recentRuns} />
+          {report.operations && <OperationsStatistics operations={report.operations} />}
         </>}
       </Box>
     </Box>
