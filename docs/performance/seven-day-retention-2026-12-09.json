@@ -1,0 +1,1781 @@
+{
+  "status": "local_copy_verified",
+  "updatedAtUtc": "2026-12-10T18:12:25.863000+00:00",
+  "issue": "GEM-131",
+  "baseRevision": "98f3b240e7e6c048a7ef73ed4e96f8bc63008904",
+  "integration": "Measurements captured from uncommitted working tree. User subsequently authorized committing and pushing GEM-131 to main; clean integration verification and remote ancestry are recorded in Linear after push. No production deployment authorized.",
+  "reportProvenance": "Reassembled from preserved individual measurement files after a report-write encoding failure on2026-12-10; database/test evidence was unaffected. UTF-8 atomic replacement and JSON validation used.",
+  "sourceCodeSha256": {
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/retention/DataRetentionService.java": "c24a60a0ba4e34c3d06b088bfd2d65ddcc44aaf8a35653822fe3ce7e298c525c",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/retention/DataRetentionJob.java": "b4a11d2a1f17da1b92a9bc583b4e4e3cf39dd839fe8b5fe8a5296705242b7f4a",
+    "engine/src/main/java/com/example/globalnewsenginev1/retention/RetentionWindow.java": "e47335af0f0bda4948a34e8c0507bb524bfef6a14e858c7b945397fa87b7797c",
+    "engine/src/main/java/db/migration/V46__allow_bounded_data_retention.java": "b32650e34ba5c59790c5b75c3ca215991daa6212975312d96b90e3c4f5475d1a",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotRetention.java": "5c7f96272fbfc84fd0dec18ae5f2d821348429f52615bf76aa2c1ff4b20e96aa",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "44768814cf411de9b895a70787671739b4983b7787bdf17c6636b9822014383f"
+  },
+  "sourceCaptureManifest": {
+    "source": "Consistent pg_dump snapshot of active gne, not offline archive",
+    "startedAtUtc": "2026-12-05T13:20:30Z",
+    "completedAtUtc": "2026-12-05T13:59:17Z",
+    "bytes": 15298811390,
+    "sha256": "f19afd9e00257c668309550f92da1aca0ca2ae4d9400af80a5e60eaf9db1dd7e",
+    "elapsedSeconds": 2327.503
+  },
+  "retention": {
+    "hours": 168,
+    "articleAnchor": "first_seen_at",
+    "updatesRenewLifetime": false,
+    "normalParentBatch": 100,
+    "memberBatch": 5000,
+    "sourceDependencyBatch": 1000,
+    "artifactCandidatePage": 100,
+    "artifactAgeFilterBeforeLimit": true,
+    "projectionCandidatePage": 5000,
+    "enabledByDefault": false
+  },
+  "initialPurge": {
+    "before": {
+      "atUtc": "2026-12-06T21:45:00Z",
+      "databaseBytes": 45732091571,
+      "articles": {
+        "total": 765808,
+        "expired": 340854,
+        "retained": 424954,
+        "retained_identity_checksum": "-2668811140162820169963"
+      },
+      "currentMemberships": {
+        "retained": 185874,
+        "checksum": "94399906001481247031"
+      },
+      "invalidStories": 1891
+    },
+    "after": {
+      "atUtc": "2026-12-06T21:45:00Z",
+      "databaseBytes": 49851127475,
+      "applicationRelationBytes": 42846658560,
+      "articles": {
+        "total": 424954,
+        "expired": 0,
+        "retained": 424954,
+        "retained_identity_checksum": "-2668811140162820169963"
+      },
+      "currentMemberships": {
+        "retained": 185874,
+        "checksum": "94399906001481247031"
+      },
+      "invalidStories": 0
+    },
+    "afterOneTimePhysicalCompaction": {
+      "atUtc": "2026-12-06T21:45:00Z",
+      "databaseBytes": 22799234739,
+      "applicationRelationBytes": 15794823168,
+      "articles": {
+        "total": 424954,
+        "expired": 0,
+        "retained": 424954,
+        "retained_identity_checksum": "-2668811140162820169963"
+      },
+      "currentMemberships": {
+        "retained": 185874,
+        "checksum": "94399906001481247031"
+      },
+      "invalidStories": 0
+    },
+    "expiredArticlesRemoved": 340854,
+    "physicalBytesReclaimed": 27051302912,
+    "oneTimeFullVacuumSeconds": 108.047,
+    "initialMigrationIndexBytes": 1775607808,
+    "initialMigrationIndexBuildSeconds": 38.0947,
+    "ordinaryVacuumSpace": {
+      "phase": "space-map",
+      "method": "FSM estimates after VACUUM; not filesystem free bytes or all index fragmentation",
+      "recordedAtUtc": "2026-12-07T20:37:57.141512+00:00",
+      "applicationRelationBytes": 42846126080,
+      "reusableHeapAndToastBytesEstimate": 19578286944,
+      "reusableWholeBtreePageBytesEstimate": 5679702016
+    },
+    "scope": "Only public application relations count for VPS projection; research auxiliary schemas/seed/pilot/backups excluded. No daily VACUUM FULL."
+  },
+  "finalTargetedBackendReports": [
+    {
+      "suite": "com.example.globalnewsenginev1.retention.DataRetentionPostgresIT",
+      "tests": 18,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 50.729,
+      "recordedAtUtc": "2026-12-10T17:39:56.090142+00:00"
+    },
+    {
+      "suite": "com.example.globalnewsenginev1.stories.snapshot.StorySnapshotServicePostgresIT",
+      "tests": 54,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 168.15,
+      "recordedAtUtc": "2026-12-10T17:42:51.925535+00:00"
+    },
+    {
+      "suite": "com.example.globalnewsenginev1.stories.snapshot.StorySnapshotRetentionTests",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 3.221,
+      "recordedAtUtc": "2026-12-10T17:40:02.234028+00:00"
+    },
+    {
+      "suite": "com.example.globalnewsenginev1.stories.query.StoryQueryServiceTests",
+      "tests": 24,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 2.646,
+      "recordedAtUtc": "2026-12-10T18:09:14.695542+00:00"
+    }
+  ],
+  "targetedBackendLog": "engine/target/gem131-retention/native-ordered-member-tests-pgvector.log",
+  "discardedTestInfrastructureAttempt": "Plain PostgreSQL lacked vector.control; corrected exact cached pgvector image test worker passed101 tests. Earlier infrastructure log preserved.",
+  "earlierChecks": {
+    "selectedJavaTests": 277,
+    "existingSkippedJavaTests": 3,
+    "monitorTests": 66,
+    "monitorBuild": "passed; existing chunk-size warning",
+    "postmanCollections": 3,
+    "postmanJsonValid": true,
+    "composeExampleConfig": "passed",
+    "fullDefaultH2Suite": "Not claimed: existing V34 UPDATE FROM H2 boot failure remains."
+  },
+  "initialApiBeforeFinalGcRefinements": {
+    "status": "passed",
+    "requests": 33,
+    "p95Ms": 5218.0,
+    "maxMs": 5422.0,
+    "retentionBatchesTotal": 16,
+    "retentionBatchesDuringProbe": 3,
+    "applicationErrorLines": 0,
+    "resources": {
+      "gem131-api-probe": {
+        "limitBytes": 2147483648,
+        "nanoCpus": 1250000000,
+        "memoryPeakBytes": 488095744,
+        "oomEvents": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0
+      },
+      "gem131-retention-postgres": {
+        "limitBytes": 1207959552,
+        "nanoCpus": 750000000,
+        "memoryPeakBytes": 1207963648,
+        "oomEvents": {
+          "low": 0,
+          "high": 0,
+          "max": 174782,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0
+      }
+    }
+  },
+  "postGrowthApiBeforeStoryRefinement": {
+    "status": "passed",
+    "cleanupOverlapMeaning": "Completed logged batches during the 33 API requests; zero does not prove cleanup-under-load throughput.",
+    "requests": 33,
+    "p95Ms": 16953.0,
+    "maxMs": 22875.0,
+    "startedAtUtc": "2026-12-10T17:20:58.896423+00:00",
+    "completedAtUtc": "2026-12-10T17:22:29.290460+00:00",
+    "resourcesBefore": {
+      "gem131-api-probe": {
+        "memoryBytes": 238669824,
+        "memoryPeakBytes": 239693824,
+        "events": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0,
+        "limitBytes": 2147483648,
+        "nanoCpus": 1250000000
+      },
+      "gem131-retention-postgres": {
+        "memoryBytes": 1204830208,
+        "memoryPeakBytes": 1209774080,
+        "events": {
+          "low": 0,
+          "high": 0,
+          "max": 8063875,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0,
+        "limitBytes": 1207959552,
+        "nanoCpus": 750000000
+      }
+    },
+    "resourcesAfter": {
+      "gem131-api-probe": {
+        "memoryBytes": 472227840,
+        "memoryPeakBytes": 824598528,
+        "events": {
+          "low": 0,
+          "high": 0,
+          "max": 0,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0,
+        "limitBytes": 2147483648,
+        "nanoCpus": 1250000000
+      },
+      "gem131-retention-postgres": {
+        "memoryBytes": 1194135552,
+        "memoryPeakBytes": 1209774080,
+        "events": {
+          "low": 0,
+          "high": 0,
+          "max": 8114947,
+          "oom": 0,
+          "oom_kill": 0,
+          "oom_group_kill": 0
+        },
+        "OOMKilled": false,
+        "restartCount": 0,
+        "limitBytes": 1207959552,
+        "nanoCpus": 750000000
+      }
+    },
+    "retentionBatchesTotal": 8,
+    "applicationErrorLines": 0,
+    "retentionBatchesDuringProbe": 8,
+    "stoppedState": {
+      "Running": false,
+      "OOMKilled": false,
+      "ExitCode": 143
+    }
+  },
+  "firstOptimizedPostGrowthApi": {
+    "summary": {
+      "status": "passed",
+      "atUtc": "2026-12-19T00:00:00Z",
+      "corpusOracle": {
+        "articles": 807940,
+        "articleChecksum": -11831270154310755476071,
+        "memberships": 339500,
+        "membershipChecksum": -312811983210717263151
+      },
+      "cleanupOverlapMeaning": "Completed logged batches during the 33 API requests; zero does not prove cleanup-under-load throughput.",
+      "requests": 33,
+      "p95Ms": 10813.0,
+      "maxMs": 11922.0,
+      "startedAtUtc": "2026-12-10T17:58:42.823891+00:00",
+      "completedAtUtc": "2026-12-10T17:59:47.396443+00:00",
+      "resourcesBefore": {
+        "gem131-api-probe": {
+          "memoryBytes": 230035456,
+          "memoryPeakBytes": 236322816,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 2147483648,
+          "nanoCpus": 1250000000
+        },
+        "gem131-retention-postgres": {
+          "memoryBytes": 1203888128,
+          "memoryPeakBytes": 1209774080,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 9065679,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 1207959552,
+          "nanoCpus": 750000000
+        }
+      },
+      "resourcesAfter": {
+        "gem131-api-probe": {
+          "memoryBytes": 584400896,
+          "memoryPeakBytes": 781852672,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 2147483648,
+          "nanoCpus": 1250000000
+        },
+        "gem131-retention-postgres": {
+          "memoryBytes": 1204277248,
+          "memoryPeakBytes": 1209774080,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 9097635,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 1207959552,
+          "nanoCpus": 750000000
+        }
+      },
+      "retentionBatchesTotal": 8,
+      "applicationErrorLines": 0,
+      "retentionBatchesDuringProbe": 2,
+      "stoppedState": {
+        "Running": false,
+        "OOMKilled": false,
+        "ExitCode": 143
+      }
+    },
+    "storyListMs": [
+      11922.0,
+      10813.0,
+      8531.0
+    ],
+    "interpretation": "All33 functionality checks and before/after corpus oracle pass.8.5–11.9s story lists are not a performance acceptance; further plan comparison in progress."
+  },
+  "growth": {
+    "method": "Finite full observed Dec2 payload/vector replay with shifted timestamps and remapped identities,115420 articles/day; no provider/parser/clustering throughput test.288 publications/day, one full daily snapshot plus287 exact-ID compact states and additional evidence anchors. Extra ordinary VACUUM used; no daily FULL.",
+    "articlesPerDay": 115420,
+    "sourceMaximumObservedFirstSeenPerDay": 117561,
+    "completedDays": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "points": [
+      {
+        "day": 1,
+        "atUtc": "2026-12-06T21:45:00Z",
+        "databaseBytes": 25981548211,
+        "applicationRelationBytes": 18933784576,
+        "articles": {
+          "total": 538774,
+          "expired": 0,
+          "retained": 538774,
+          "retained_identity_checksum": "-3974688364288808060613"
+        },
+        "currentMemberships": {
+          "retained": 232814,
+          "checksum": "-1509183935896117361253"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": null
+      },
+      {
+        "day": 2,
+        "atUtc": "2026-12-07T00:00:00Z",
+        "databaseBytes": 28548765363,
+        "applicationRelationBytes": 21494956032,
+        "articles": {
+          "total": 650939,
+          "expired": 0,
+          "retained": 650939,
+          "retained_identity_checksum": "-3268647387730797546684"
+        },
+        "currentMemberships": {
+          "retained": 278174,
+          "checksum": "1787639070945667001874"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 3,
+        "atUtc": "2026-12-08T00:00:00Z",
+        "databaseBytes": 31297558195,
+        "applicationRelationBytes": 24234393600,
+        "articles": {
+          "total": 666634,
+          "expired": 0,
+          "retained": 666634,
+          "retained_identity_checksum": "-2593417211723072173739"
+        },
+        "currentMemberships": {
+          "retained": 269708,
+          "checksum": "2243354054673976486209"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 4,
+        "atUtc": "2026-12-09T00:00:00Z",
+        "databaseBytes": 31965697715,
+        "applicationRelationBytes": 24903761920,
+        "articles": {
+          "total": 664493,
+          "expired": 0,
+          "retained": 664493,
+          "retained_identity_checksum": "2956236948429872166"
+        },
+        "currentMemberships": {
+          "retained": 265500,
+          "checksum": "2504135705297883448285"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 5,
+        "atUtc": "2026-12-10T00:00:00Z",
+        "databaseBytes": 32415872691,
+        "applicationRelationBytes": 25355214848,
+        "articles": {
+          "total": 664493,
+          "expired": 0,
+          "retained": 664493,
+          "retained_identity_checksum": "-2362402513913394712316"
+        },
+        "currentMemberships": {
+          "retained": 265500,
+          "checksum": "1849619048529342740545"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 6,
+        "atUtc": "2026-12-11T00:00:00Z",
+        "databaseBytes": 33000036019,
+        "applicationRelationBytes": 25938739200,
+        "articles": {
+          "total": 712863,
+          "expired": 0,
+          "retained": 712863,
+          "retained_identity_checksum": "-3579226215980325951480"
+        },
+        "currentMemberships": {
+          "retained": 292691,
+          "checksum": "3092775351782434180944"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 7,
+        "atUtc": "2026-12-12T00:00:00Z",
+        "databaseBytes": 34058098355,
+        "applicationRelationBytes": 26994171904,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-2343358306316316216567"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "2678049292246120243337"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 8,
+        "atUtc": "2026-12-13T00:00:00Z",
+        "databaseBytes": 35767350963,
+        "applicationRelationBytes": 28698583040,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-3597341090393348190598"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "6219582848578706923763"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 9,
+        "atUtc": "2026-12-14T00:00:00Z",
+        "databaseBytes": 36382103219,
+        "applicationRelationBytes": 29312851968,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-6823271610682131754432"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "3599054956540581868485"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 10,
+        "atUtc": "2026-12-15T00:00:00Z",
+        "databaseBytes": 32705066675,
+        "applicationRelationBytes": 25636102144,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-6373439105597883474105"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "1777269304874478832181"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 11,
+        "atUtc": "2026-12-16T00:00:00Z",
+        "databaseBytes": 32827700915,
+        "applicationRelationBytes": 25758654464,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-6291856531468542982821"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "732610085834092676489"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 12,
+        "atUtc": "2026-12-17T00:00:00Z",
+        "databaseBytes": 32895932083,
+        "applicationRelationBytes": 25828139008,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-8108120593244550084591"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "728409064678952390715"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 13,
+        "atUtc": "2026-12-18T00:00:00Z",
+        "databaseBytes": 32955651763,
+        "applicationRelationBytes": 25886662656,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-9570819585404196901988"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "-948810496086343193263"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      },
+      {
+        "day": 14,
+        "atUtc": "2026-12-19T00:00:00Z",
+        "databaseBytes": 33019803315,
+        "applicationRelationBytes": 25949659136,
+        "articles": {
+          "total": 807940,
+          "expired": 0,
+          "retained": 807940,
+          "retained_identity_checksum": "-11831270154310755476071"
+        },
+        "currentMemberships": {
+          "retained": 339500,
+          "checksum": "-312811983210717263151"
+        },
+        "invalidStories": 0,
+        "independentOraclePassed": true
+      }
+    ],
+    "twoWindowReplayComplete": true,
+    "independentOracleEvidence": "engine/target/gem131-retention/expected-retained.json",
+    "independentOracleMethod": "Read-only gne UTC-day aggregates plus independently mapped finite seed cohorts; no inserted cohort tables read.",
+    "checkedDays": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+    ],
+    "differences": [],
+    "day1OracleExclusion": "Prior API test removed 1600 Nov29 articles; initial purge separately verified.",
+    "currentConfigurationTimingDays": [
+      14
+    ],
+    "performanceEvolution": {
+      "initialParentBatch": 1000,
+      "defaultParent100FromResumedDay": 4,
+      "artifactAgeCoveringIndexFromDay": 4,
+      "projection5000FromDay": 8,
+      "expiryOrderIndexFromDay": 11,
+      "pendingAttemptIndexFromDay": 13,
+      "eligibilityAndTimeBudgetsUnchanged": true
+    },
+    "extraMidCoreOrdinaryVacuumSeconds": {
+      "3": [
+        65.313
+      ],
+      "4": [
+        43.047,
+        61.5,
+        64.578
+      ],
+      "5": [
+        53.891
+      ],
+      "6": [
+        43.062
+      ],
+      "8": [
+        44.688,
+        34.125
+      ],
+      "9": [
+        55.062,
+        46.156
+      ],
+      "10": [
+        50.281,
+        34.516
+      ],
+      "11": [
+        61.938,
+        33.563
+      ],
+      "12": [
+        40.531,
+        51.938
+      ],
+      "13": [
+        71.843,
+        42.594
+      ],
+      "14": [
+        48.281,
+        42.468
+      ]
+    },
+    "ordinaryVacuumAfterCoreFromDay6": true,
+    "interruptionDay10": {
+      "hostExitCode": 1073807364,
+      "dockerDesktopStopped": true,
+      "postgresCrashRecoveryCompleted": true,
+      "committedArticleRemovalsBeforeInterruption": 49800,
+      "expiredAfterRecovery": 65620,
+      "retainedArticles": 807940,
+      "retainedMemberships": 339500,
+      "retainedIdentityChecksumsMatch": true
+    },
+    "preservedFailureSegments": [
+      "day-04-clean-age-filter-large-parent.jsonl",
+      "day-11-clean.jsonl",
+      "day-13-clean.jsonl"
+    ],
+    "ordinaryMaintenanceLimit": "Final copy autovacuum was active; extra manual VACUUM accelerates compressed mass changes and does not prove real24h automatic catch-up."
+  },
+  "localAutovacuumVerification": {
+    "evidence": "engine/target/gem131-retention/local-autovacuum-readonly-20261209.json",
+    "raw": {
+      "recordedAtUtc": "2026-12-09T21:25:56.756985+00:00",
+      "readOnly": true,
+      "gne": {
+        "database": "gne",
+        "autovacuum": "on",
+        "disabledPublicTables": [
+          "gdelt_mentions",
+          "flyway_schema_history",
+          "gdelt_mention_payloads",
+          "stories",
+          "story_snapshots",
+          "articles",
+          "article_extraction_errors",
+          "gdelt_import_files",
+          "story_article_inputs",
+          "story_snapshot_members",
+          "story_pair_decisions",
+          "story_assignment_decisions",
+          "story_state_changes",
+          "story_publish_commits",
+          "story_hnsw_shadow_embeddings",
+          "story_hnsw_shadow_runs",
+          "gdelt_gkg",
+          "gdelt_gkg_payloads",
+          "gdelt_processing_errors",
+          "story_embedding_artifacts",
+          "story_clustering_version_status_history",
+          "story_embedding_attempts",
+          "gdelt_event_payloads",
+          "gdelt_events",
+          "story_clustering_versions",
+          "story_processing_runs",
+          "story_memberships",
+          "story_lineage",
+          "story_locations",
+          "story_snapshot_retention",
+          "story_projection_dirty_sources",
+          "story_snapshot_article_sets",
+          "story_snapshot_article_set_chunks",
+          "story_snapshot_retention_preparation",
+          "story_snapshot_retention_prepared_pairs"
+        ],
+        "memberOptions": [
+          "autovacuum_vacuum_scale_factor=0.01",
+          "autovacuum_vacuum_cost_limit=50",
+          "autovacuum_vacuum_cost_delay=10",
+          "autovacuum_enabled=false"
+        ],
+        "memberStats": {
+          "last_autovacuum": null,
+          "autovacuum_count": 0,
+          "last_vacuum": null,
+          "n_live_tup": 0,
+          "n_dead_tup": 0
+        }
+      },
+      "gem131_test_20261206": {
+        "database": "gem131_test_20261206",
+        "autovacuum": "on",
+        "disabledPublicTables": null,
+        "memberOptions": [
+          "autovacuum_vacuum_scale_factor=0.01",
+          "autovacuum_vacuum_cost_limit=50",
+          "autovacuum_vacuum_cost_delay=10"
+        ],
+        "memberStats": {
+          "last_autovacuum": "2026-12-09T21:08:23.521334+00:00",
+          "autovacuum_count": 18,
+          "last_vacuum": "2026-12-09T21:23:27.26247+00:00",
+          "n_live_tup": 3318378,
+          "n_dead_tup": 87902
+        }
+      }
+    },
+    "correction": "Earlier narrative incorrectly attributed disabled table options of older source gne to final copy. Final gem131_test_20261206 has autovacuum on and no disabled public tables."
+  },
+  "refinements": {
+    "artifactAgeCoveringIndex": {
+      "bytes": 11919360,
+      "buildSeconds": 3.562,
+      "evidence": "age-candidate-plan.log"
+    },
+    "projection5000": {
+      "readonlyPlanMs": [
+        183.807,
+        912.189,
+        755.909
+      ],
+      "rollbackPrepareDeleteMs": [
+        [
+          22.754,
+          162.361
+        ],
+        [
+          294.298,
+          255.466
+        ]
+      ],
+      "regression": "5000 valid keys preserved; orphan5001 removed on next page; cursor rollback checked."
+    },
+    "expiryOrderingIndex": {
+      "bytes": 27648000,
+      "plan": "article-selection-expiry-index-plan.json",
+      "selectionRows": 100,
+      "warmExecutionMs": 17.766,
+      "jit": "No JIT setting changed; diagnostic had no JIT block."
+    },
+    "pendingAttemptIndex": {
+      "bytesInEmptyPendingFixture": 8192,
+      "plan": "article-selection-pending-index-plans.json",
+      "sameSelectionBeforeMs": 891.623,
+      "sameSelectionAfterMs": 1.96
+    }
+  },
+  "migrationIndexPlanningBytesIncludingLaterIndexes": 1815183360,
+  "nativeCandidateOrderRefinement": {
+    "initialFailedEvidence": "native-compaction-probe.jsonl",
+    "controlledStop": true,
+    "committedMemberRemovals": 610000,
+    "membersPerState": 614425,
+    "timeoutYields": 18,
+    "cause": "Unordered bounded candidate scan chose full relation Seq Scan; last partial batch repeatedly exceeded unchanged2s statement budget. Autovacuum active.",
+    "resolution": "Order candidates by article_input_id to use existing snapshot/input index. Eligibility and SQL/TX limits unchanged.",
+    "warmReadonlyCandidateBeforeMs": 277.793,
+    "warmReadonlyCandidateOrderedMs": 3.0,
+    "diagnosticLimit": "SELECT candidate diagnostic, not DELETE benchmark; warmed cache and intervening autovacuum do not isolate cold timing.",
+    "plans": "native-member-remainder-order-plans.json",
+    "recovery": {
+      "calls": 126,
+      "seconds": 38.473553024,
+      "limitation": "Continuation of a failed fixture, not a fresh throughput measurement.",
+      "archivedArticleIdsPreserved": true,
+      "sixYoungFullStatesPreserved": true,
+      "phase": "native-finish-result",
+      "yielded": 0,
+      "storage": {
+        "databaseBytes": 34442073779,
+        "applicationRelationBytes": 27372707840,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 2590294016,
+        "memberIndexBytes": 2877308928,
+        "memberTotalBytes": 5468340224,
+        "probeRows": [
+          {
+            "snapshot_id": 2000000000002,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 2000000000003,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 2000000000004,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 2000000000005,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 2000000000006,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 2000000000007,
+            "members": 614425
+          }
+        ],
+        "probeArchiveRows": 2
+      },
+      "eligibleFullStatesCleared": true
+    }
+  },
+  "nativeCompactionFinal": {
+    "evidence": "engine/target/gem131-retention/native-compaction-ordered.jsonl",
+    "result": {
+      "phase": "native-probe-result",
+      "membersPerState": 614425,
+      "states": [
+        {
+          "snapshotId": 3000000000000,
+          "eligible": true,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.9923699070000005,
+          "preparationVirtualStartSeconds": 93.00129981900001,
+          "preparationVirtualEndSeconds": 106.008205792,
+          "nativeCalls": 125,
+          "nativeWallSeconds": 30.754943374,
+          "complete": true,
+          "nativeVirtualCompletionSeconds": 210.75494337400002
+        },
+        {
+          "snapshotId": 3000000000001,
+          "eligible": true,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.983049441,
+          "preparationVirtualStartSeconds": 80.00140751,
+          "preparationVirtualEndSeconds": 93.00117309100001,
+          "nativeCalls": 125,
+          "nativeWallSeconds": 27.924954688999993,
+          "complete": true,
+          "nativeVirtualCompletionSeconds": 267.9249546890004
+        },
+        {
+          "snapshotId": 3000000000002,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.952536855000002,
+          "preparationVirtualStartSeconds": 67.03107181900002,
+          "preparationVirtualEndSeconds": 80.001226958,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        },
+        {
+          "snapshotId": 3000000000003,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.762154121,
+          "preparationVirtualStartSeconds": 54.24940688500001,
+          "preparationVirtualEndSeconds": 67.03093873000002,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        },
+        {
+          "snapshotId": 3000000000004,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.826976278000001,
+          "preparationVirtualStartSeconds": 42.402403172000014,
+          "preparationVirtualEndSeconds": 54.24926731500001,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        },
+        {
+          "snapshotId": 3000000000005,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 4.118414552999998,
+          "preparationVirtualStartSeconds": 30.260385174999996,
+          "preparationVirtualEndSeconds": 42.40224203200001,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        },
+        {
+          "snapshotId": 3000000000006,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 2.326166601000001,
+          "preparationVirtualStartSeconds": 19.910091936999997,
+          "preparationVirtualEndSeconds": 30.260057784999997,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        },
+        {
+          "snapshotId": 3000000000007,
+          "eligible": false,
+          "prepared": true,
+          "preparationCalls": 123,
+          "preparationWallSeconds": 2.8825784160000003,
+          "preparationVirtualStartSeconds": 10.000766083,
+          "preparationVirtualEndSeconds": 19.909912885999997,
+          "nativeCalls": 0,
+          "nativeWallSeconds": 0.0,
+          "complete": false
+        }
+      ],
+      "preExistingProbeFullStates": 6,
+      "nativeCalls": 250,
+      "nativePolls": 8,
+      "nativeYields": 0,
+      "nativeVirtualTotalSeconds": 478.6798980630004,
+      "preparationVirtualSeconds": 106.008300598,
+      "preparationFitsThirtyMinutes": true,
+      "bothStatesCompactWithinFiveMinutes": true,
+      "sixYoungFullStatesPreserved": true,
+      "storage": {
+        "databaseBytes": 36464654003,
+        "applicationRelationBytes": 29395763200,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 4226932736,
+        "memberIndexBytes": 3263438848,
+        "memberTotalBytes": 7491518464,
+        "probeRows": [
+          {
+            "snapshot_id": 3000000000002,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000003,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000004,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000005,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000006,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000007,
+            "members": 614425
+          }
+        ],
+        "probeArchiveRows": 2
+      },
+      "eligibleFullStatesCleared": true,
+      "archivedArticleCardinalityPreserved": true,
+      "archivedArticleIdsPreserved": true,
+      "limitations": [
+        "Synthetic publications, zero assignment/pair evidence; no parser, provider or clustering throughput claim.",
+        "Backfill and compactor are measured separately; shared-scheduler interference from each other or seven-day cleanup is not simulated.",
+        "Preparation virtual timing treats eight existing states as a cold backlog, not a live publication arrival simulation.",
+        "Probe IDs exceed ordinary cohort IDs: do not append more cohorts to this copy because publication ordering uses IDs.",
+        "Any preExistingProbeFullStates remain additional baseline storage; a repeated peak includes those old full states as well as the eight new ones.",
+        "No cold native-only run: without background article-set preparation, two full scans at 5000 rows/call need roughly twice the deletion calls.",
+        "Physical sizes include old cohort full snapshots; deletes alone do not release relation files to the filesystem."
+      ]
+    },
+    "storageSamples": [
+      {
+        "phase": "native-probe-start",
+        "databaseBytes": 34442073779,
+        "applicationRelationBytes": 27372707840,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 2590294016,
+        "memberIndexBytes": 2877308928,
+        "memberTotalBytes": 5468340224,
+        "probeRows": [],
+        "probeArchiveRows": 0
+      },
+      {
+        "phase": "native-probe-eight-full-peak",
+        "databaseBytes": 36465120947,
+        "applicationRelationBytes": 29395755008,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 4226932736,
+        "memberIndexBytes": 3263438848,
+        "memberTotalBytes": 7491518464,
+        "probeRows": [
+          {
+            "snapshot_id": 3000000000000,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000001,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000002,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000003,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000004,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000005,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000006,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000007,
+            "members": 614425
+          }
+        ],
+        "probeArchiveRows": 0
+      },
+      {
+        "phase": "native-probe-prepared",
+        "databaseBytes": 36465309363,
+        "applicationRelationBytes": 29395943424,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 4226932736,
+        "memberIndexBytes": 3263438848,
+        "memberTotalBytes": 7491518464,
+        "probeRows": [
+          {
+            "snapshot_id": 3000000000000,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000001,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000002,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000003,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000004,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000005,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000006,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000007,
+            "members": 614425
+          }
+        ],
+        "probeArchiveRows": 0
+      },
+      {
+        "phase": "native-probe-result",
+        "databaseBytes": 36464654003,
+        "applicationRelationBytes": 29395763200,
+        "walAllocatedBytes": 1073741824,
+        "memberHeapBytes": 4226932736,
+        "memberIndexBytes": 3263438848,
+        "memberTotalBytes": 7491518464,
+        "probeRows": [
+          {
+            "snapshot_id": 3000000000002,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000003,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000004,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000005,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000006,
+            "members": 614425
+          },
+          {
+            "snapshot_id": 3000000000007,
+            "members": 614425
+          }
+        ],
+        "probeArchiveRows": 2
+      }
+    ]
+  },
+  "sharedMaintenanceTimingModel": {
+    "firstDay": 14,
+    "lastDay": 14,
+    "membersPerState": 614425,
+    "measuredPreparationStates": 8,
+    "measuredNativeStates": 2,
+    "cleanupDays": [
+      {
+        "day": 14,
+        "batches": 1377,
+        "seconds": 2642.70465131,
+        "repeatedSweepBatches": 188,
+        "repeatedSweepSeconds": 129.143792205
+      }
+    ],
+    "scenarios": [
+      {
+        "name": "median",
+        "preparationWorkSeconds": 4.5986849595,
+        "nativeWorkSeconds": 29.3399490315,
+        "days": [
+          {
+            "day": 14,
+            "arrivals": 288,
+            "initialCarryInStates": 6,
+            "eligibleAt24h": 288,
+            "completed": 288,
+            "eligibleBacklogAt24h": 0,
+            "overdueBeyondFiveMinuteServiceWindow": 0,
+            "fullStatesAt24h": 6,
+            "peakFullStates": 9,
+            "completedPerHour": 12.0,
+            "netCatchUpStatesPerHourLast12h": 0.0,
+            "eligibleBacklogGrowthStatesLast12h": 0,
+            "eligibleBacklogGrowthStatesLast6h": 0,
+            "stableAtEnd": true,
+            "capacityBacklogConverges": true,
+            "maxCompletionAfterGraceSeconds": 740.246515679497,
+            "preparationMissedThirtyMinuteGrace": 0,
+            "maxPreparationSeconds": 60.1030263725,
+            "cleanupBatchesPending": 0,
+            "workerBusySeconds": {
+              "backfill": 1324.4212683359983,
+              "native": 8449.905321072232,
+              "cleanup": 8583.319092739845
+            },
+            "polls": {
+              "backfill": 69597,
+              "native": 1276,
+              "cleanup": 1277
+            },
+            "repeatedZeroDeleteSweepBatches": 8648,
+            "repeatedZeroDeleteSweeps": 46,
+            "strictFiveMinuteDeadlineSatisfied": false,
+            "modelKeepsUp": false
+          }
+        ],
+        "allMeasuredDaysKeepUp": false,
+        "allMeasuredDaysCapacityBacklogConverges": true,
+        "allMeasuredDaysStableAtEnd": true
+      },
+      {
+        "name": "p95",
+        "preparationWorkSeconds": 5.752392299249999,
+        "nativeWorkSeconds": 31.003132386449998,
+        "days": [
+          {
+            "day": 14,
+            "arrivals": 288,
+            "initialCarryInStates": 6,
+            "eligibleAt24h": 288,
+            "completed": 288,
+            "eligibleBacklogAt24h": 0,
+            "overdueBeyondFiveMinuteServiceWindow": 0,
+            "fullStatesAt24h": 6,
+            "peakFullStates": 9,
+            "completedPerHour": 12.0,
+            "netCatchUpStatesPerHourLast12h": 0.0,
+            "eligibleBacklogGrowthStatesLast12h": 0,
+            "eligibleBacklogGrowthStatesLast6h": 0,
+            "stableAtEnd": true,
+            "capacityBacklogConverges": true,
+            "maxCompletionAfterGraceSeconds": 739.6814362441992,
+            "preparationMissedThirtyMinuteGrace": 0,
+            "maxPreparationSeconds": 63.309738169949995,
+            "cleanupBatchesPending": 0,
+            "workerBusySeconds": {
+              "backfill": 1656.6889821838506,
+              "native": 8928.902127297826,
+              "cleanup": 8550.720124426844
+            },
+            "polls": {
+              "backfill": 68842,
+              "native": 1269,
+              "cleanup": 1270
+            },
+            "repeatedZeroDeleteSweepBatches": 8596,
+            "repeatedZeroDeleteSweeps": 45,
+            "strictFiveMinuteDeadlineSatisfied": false,
+            "modelKeepsUp": false
+          }
+        ],
+        "allMeasuredDaysKeepUp": false,
+        "allMeasuredDaysCapacityBacklogConverges": true,
+        "allMeasuredDaysStableAtEnd": true
+      },
+      {
+        "name": "observed-max",
+        "preparationWorkSeconds": 5.994467085,
+        "nativeWorkSeconds": 31.187930537,
+        "days": [
+          {
+            "day": 14,
+            "arrivals": 288,
+            "initialCarryInStates": 6,
+            "eligibleAt24h": 288,
+            "completed": 288,
+            "eligibleBacklogAt24h": 0,
+            "overdueBeyondFiveMinuteServiceWindow": 0,
+            "fullStatesAt24h": 6,
+            "peakFullStates": 9,
+            "completedPerHour": 12.0,
+            "netCatchUpStatesPerHourLast12h": 0.0,
+            "eligibleBacklogGrowthStatesLast12h": 0,
+            "eligibleBacklogGrowthStatesLast6h": 0,
+            "stableAtEnd": true,
+            "capacityBacklogConverges": true,
+            "maxCompletionAfterGraceSeconds": 739.865983216001,
+            "preparationMissedThirtyMinuteGrace": 0,
+            "maxPreparationSeconds": 63.66881345099998,
+            "cleanupBatchesPending": 0,
+            "workerBusySeconds": {
+              "backfill": 1726.4065204799597,
+              "native": 8982.123994656811,
+              "cleanup": 8543.796321562844
+            },
+            "polls": {
+              "backfill": 68698,
+              "native": 1268,
+              "cleanup": 1269
+            },
+            "repeatedZeroDeleteSweepBatches": 8588,
+            "repeatedZeroDeleteSweeps": 45,
+            "strictFiveMinuteDeadlineSatisfied": false,
+            "modelKeepsUp": false
+          }
+        ],
+        "allMeasuredDaysKeepUp": false,
+        "allMeasuredDaysCapacityBacklogConverges": true,
+        "allMeasuredDaysStableAtEnd": true
+      }
+    ],
+    "conservativeObservedWaitEnvelope": {
+      "maxCleanupEightBatchSeconds": 60.625307763,
+      "backfillPollWorkEnvelopeSeconds": 1.689754298,
+      "minimumNativePollsPerState": 4,
+      "extraWaitingAcrossMinimumNativeGapsSeconds": 186.945186183,
+      "isolatedStateCompletionEnvelopeSeconds": 398.13311672,
+      "scope": "Observed workload envelope, not a hard runtime or storage bound"
+    },
+    "limitations": [
+      "Timing model only: no new PostgreSQL, scheduler or production benchmark.",
+      "Median/p95/max are per-position quantiles of only eight preparation and two compaction traces, not statistical guarantees.",
+      "Each selected observed cleanup day(14..14) is replayed separately, as a conservative start-of-day backlog burst; actual measured cleanup order is preserved.",
+      "Warm start has six fully article-set-prepared carry-in snapshots published at−1800..−300s, no partial native compaction, and already-running workers due at0; startup initial delays do not recur.288 new snapshots arrive during24h, while288 including carry-ins become eligible.",
+      "After the daily trace drains, its zero-delete cursor pages recur forever with8-batch polls and one terminal wrap/return batch per sweep; this conservative workload is not idle-zero maintenance.",
+      "stableAtEnd means the daily cleanup drained and eligible backlog did not grow over the last6h; capacityBacklogConverges additionally requires at most one eligible in-service state at24h. Neither is the strict300s completion deadline or a multi-day proof.",
+      "Native FIFO, five-minute arrivals, 30-minute grace, one active version and no release anchors; extra versions/evidence/provider load are excluded.",
+      "Prepared native fixture has no assignments/pairs; their maintenance and production foreground interference remain unmeasured.",
+      "Idle-poll discovery/logging overhead is unavailable and modeled as zero; cost variation, cache feedback and database contention are not reproduced.",
+      "If article-set preparation misses its grace, modeled native fallback reuses page timings without unmeasured wrapper overhead and the scenario fails the grace criterion.",
+      "A positive median or model result is not proof of sustainable production capacity or a six-full-snapshot storage bound.",
+      "Net catch-up is measured against arrivals in the last12h; zero means stable modeled backlog, not proven spare capacity."
+    ]
+  },
+  "readOnlyVpsInventories": {
+    "live-capacity-readonly.json": {
+      "recordedAtUtc": "2026-12-07T20:29:17.828506+00:00",
+      "readOnly": true,
+      "filesystem": {
+        "sizeBytes": 83053432832,
+        "usedBytes": 78060875776,
+        "availableBytes": 4975779840
+      },
+      "database": {
+        "databaseBytes": 62047483571,
+        "snapshotMemberBytes": 42561642496
+      },
+      "hardware": {
+        "cpus": 2,
+        "memoryBytes": 4101840896
+      },
+      "publicRelations": {
+        "recordedAtUtc": "2026-12-07T21:19:36.619300+00:00",
+        "applicationRelationBytes": 62078656512,
+        "topRelations": [
+          {
+            "relname": "story_snapshot_members",
+            "bytes": 42561642496
+          },
+          {
+            "relname": "gdelt_gkg_payloads",
+            "bytes": 5936578560
+          },
+          {
+            "relname": "story_embedding_artifacts",
+            "bytes": 4418977792
+          },
+          {
+            "relname": "gdelt_gkg",
+            "bytes": 1985863680
+          },
+          {
+            "relname": "gdelt_mentions",
+            "bytes": 1341964288
+          },
+          {
+            "relname": "story_article_inputs",
+            "bytes": 1004199936
+          },
+          {
+            "relname": "gdelt_mention_payloads",
+            "bytes": 924696576
+          },
+          {
+            "relname": "story_pair_decisions",
+            "bytes": 748888064
+          }
+        ]
+      }
+    },
+    "live-capacity-readonly-20261209.json": {
+      "recordedAtUtc": "2026-12-09T18:44:50.495273+00:00",
+      "readOnly": true,
+      "filesystem": {
+        "sizeBytes": 83053432832,
+        "usedBytes": 80332406784,
+        "availableBytes": 2704248832
+      },
+      "database": {
+        "databaseBytes": 64233854643,
+        "applicationRelationBytes": 64222380032,
+        "autovacuum": "on",
+        "tableOptions": [
+          {
+            "name": "articles",
+            "options": null
+          },
+          {
+            "name": "gdelt_event_payloads",
+            "options": null
+          },
+          {
+            "name": "gdelt_mention_payloads",
+            "options": null
+          },
+          {
+            "name": "story_pair_decisions",
+            "options": null
+          },
+          {
+            "name": "story_snapshot_members",
+            "options": [
+              "autovacuum_vacuum_scale_factor=0.01",
+              "autovacuum_vacuum_cost_limit=50",
+              "autovacuum_vacuum_cost_delay=10"
+            ]
+          }
+        ]
+      }
+    },
+    "live-capacity-readonly-20261210.json": {
+      "recordedAtUtc": "2026-12-10T13:11:28.082547+00:00",
+      "readOnly": true,
+      "filesystem": {
+        "sizeBytes": 83053432832,
+        "usedBytes": 81381036032,
+        "availableBytes": 1655619584
+      },
+      "database": {
+        "databaseBytes": 65091598003,
+        "applicationRelationBytes": 65080025088,
+        "walAllocatedBytes": 1073741824,
+        "maxWalSize": "1GB"
+      }
+    }
+  },
+  "readOnlyVpsInventoryLatest": {
+    "recordedAtUtc": "2026-12-10T17:46:27.892260+00:00",
+    "readOnly": true,
+    "filesystem": {
+      "sizeBytes": 83053432832,
+      "usedBytes": 81597677568,
+      "availableBytes": 1438978048
+    },
+    "database": {
+      "databaseBytes": 65471018675,
+      "applicationRelationBytes": 65459445760,
+      "walAllocatedBytes": 1056964608,
+      "maxWalSize": "1GB"
+    }
+  },
+  "capacityAssessment": {
+    "units": "Decimal bytes;GB=1e9 bytes",
+    "observedApplicationRelationPeakBytes": 29395943424,
+    "peakIncludesSixAdditionalPreviousSyntheticFullStates": true,
+    "newSyntheticFullStatesAtPeak": 8,
+    "retainedDailyFullSnapshotsAlsoIncluded": true,
+    "modeledPeakFullStates": 9,
+    "modeledCountCoveredByFourteenSyntheticFixtureStates": true,
+    "planningUpliftFraction": 0.2,
+    "planningUpliftBytes": 5879188685,
+    "crossDayEvidencePlanningMarginBytes": 1500000000,
+    "plannedApplicationRelationBytes": 36775132109,
+    "projectedAvailableAfterPreparedPhysicalRebuildBytes": 30123291699,
+    "operationalReserveBytes": 5000000000,
+    "projectedAvailableBeyondOperationalReserveBytes": 25123291699,
+    "storageFitsUnderStatedAssumptions": true,
+    "normalProcessingThroughputAndForegroundLoadVerified": false,
+    "assumptions": [
+      "Other files/databases/OS/backups held at dated live footprint; no cumulative growth guarantee for them.",
+      "Physical replacement/rebuild of old application relations first; DELETE alone does not deliver this filesystem reserve.",
+      "Planning20% size uplift and1.5GB cross-day evidence margin are assumptions, not measured production bounds.",
+      "WAL observed about1.07GB; max_wal_size soft;5GB reserve also allows unmeasured WAL/temp variation.",
+      "Only observed115420-article/day finite payload replay. Larger traffic/evidence/version diversity can change result."
+    ]
+  },
+  "migrationSpaceWarning": "Latest1.439GB free is below measured1.815GB additional index planning, before temp space. Current external backup and prepared space/restore path required before production migration.",
+  "independentBackendReview": {
+    "date": "2026-12-09",
+    "substantialCorrectnessFindings": 0
+  },
+  "verificationStillOpen": [
+    "Production space/restore path, normal pipeline24h statistics/native compaction/foreground load and actual autovacuum catch-up (GEM-129)."
+  ],
+  "limitations": [
+    "Docker CPU/RAM limits do not emulate VPS IOPS or complete regular pipeline load.",
+    "Replay contains selected same-day pairs/current assignments; cross-day margin is explicitly assumed.",
+    "FSM estimates are rounded/not filesystem free bytes.",
+    "Shared model converges within24h in all three scenarios but exceeds strict five-minute service deadline (max about740s after grace); peak9 fulls, not an asserted six-full-state bound.",
+    "No complete real shared-scheduler/provider/parser/clustering/foreground-load proof; GEM-129 owns live evidence.",
+    "Old pilot database deletion was automatically rejected for lack of separate deletion approval; pilot, source and backups remain.",
+    "Final full-corpus Story API3.5–4.3s is distinct from the passed2k-story fixture budget; live full-load latency remains unverified."
+  ],
+  "finalPostGrowthApi": {
+    "evidence": "engine/target/gem131-retention/api-rerun-bulk-representatives",
+    "summary": {
+      "status": "passed",
+      "atUtc": "2026-12-19T00:00:00Z",
+      "corpusOracle": {
+        "articles": 807940,
+        "articleChecksum": -11831270154310755476071,
+        "memberships": 339500,
+        "membershipChecksum": -312811983210717263151
+      },
+      "cleanupOverlapMeaning": "Completed logged batches during the 33 API requests; zero does not prove cleanup-under-load throughput.",
+      "requests": 33,
+      "p95Ms": 4203.0,
+      "maxMs": 4328.0,
+      "startedAtUtc": "2026-12-10T18:10:28.768448+00:00",
+      "completedAtUtc": "2026-12-10T18:11:05.033143+00:00",
+      "resourcesBefore": {
+        "gem131-api-probe": {
+          "memoryBytes": 221143040,
+          "memoryPeakBytes": 228798464,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 2147483648,
+          "nanoCpus": 1250000000
+        },
+        "gem131-retention-postgres": {
+          "memoryBytes": 796155904,
+          "memoryPeakBytes": 799940608,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 1207959552,
+          "nanoCpus": 750000000
+        }
+      },
+      "resourcesAfter": {
+        "gem131-api-probe": {
+          "memoryBytes": 718430208,
+          "memoryPeakBytes": 721719296,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 0,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 2147483648,
+          "nanoCpus": 1250000000
+        },
+        "gem131-retention-postgres": {
+          "memoryBytes": 1204277248,
+          "memoryPeakBytes": 1207963648,
+          "events": {
+            "low": 0,
+            "high": 0,
+            "max": 9266,
+            "oom": 0,
+            "oom_kill": 0,
+            "oom_group_kill": 0
+          },
+          "OOMKilled": false,
+          "restartCount": 0,
+          "limitBytes": 1207959552,
+          "nanoCpus": 750000000
+        }
+      },
+      "retentionBatchesTotal": 4,
+      "applicationErrorLines": 0,
+      "retentionBatchesDuringProbe": 0,
+      "stoppedState": {
+        "Running": false,
+        "OOMKilled": false,
+        "ExitCode": 143
+      }
+    },
+    "storyListMs": [
+      4328.0,
+      3532.0,
+      4015.0
+    ],
+    "statistics24Ms": [
+      3110.0,
+      3047.0,
+      3469.0
+    ],
+    "beforeAndAfterExactCorpusOraclePassed": true,
+    "retentionOverlapDuringFinalProbe": false,
+    "overlapScope": "Final optimized read probe completed between retention polls; zero completed batches during these33 requests is not concurrency throughput proof. Earlier post-growth read query version had8 overlapping completed cleanup batches.",
+    "latencyScope": "Three rounds of heterogeneous functional checks, not a statistical production p95 or a250ms full-corpus guarantee."
+  },
+  "storyReadRefinement": {
+    "behavior": "Expired-story set is found once; exact aggregates apply only to affected groups. Preferred representative uses bulk joins through version/article_ref/current-marker uniqueness plus article identity; invalid representative alone uses sorted fallback. Mixed-story geo suppression and fallback remain.",
+    "evidence": [
+      "story-list-preferred-join-plans.jsonl",
+      "story-list-bulk-jit-plans.jsonl"
+    ],
+    "currentBulkAlternatingPlanMs": [
+      7024,
+      2997,
+      2797,
+      3054
+    ],
+    "warmBulkVersusCurrent": "About8% time and38% fewer shared reads in the alternating warm comparison; removes167794-loop scalar preferred-ID lookup.",
+    "jitDiagnosticBulkOnOffOffOnMs": [
+      3584,
+      1512,
+      1559,
+      2795
+    ],
+    "jitDiagnostic": "267 JIT functions, about1.29–1.33s compile overhead. Only readonly transaction-local diagnostic; no application/global JIT setting changed."
+  },
+  "storyApiPerformanceBudget": {
+    "suite": "com.example.globalnewsenginev1.stories.api.StoryApiPerformanceBudgetIT",
+    "tests": 3,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 8.736,
+    "fixtureStories": 2000,
+    "normalResourceSplit": "PG0.75CPU/1152MiB +JVM1.25CPU/2048MiB, no other test/copy workers running.",
+    "warmP95ResponseDatabaseMs": {
+      "list": [
+        114,
+        99
+      ],
+      "region": [
+        18,
+        7
+      ],
+      "detail": [
+        34,
+        10
+      ]
+    },
+    "unchangedBudgetResponseDatabaseMs": {
+      "list": [
+        250,
+        220
+      ],
+      "region": [
+        1200,
+        1100
+      ],
+      "detail": [
+        200,
+        180
+      ]
+    },
+    "listColdMs": 2043,
+    "responseBytes": {
+      "list": 17391,
+      "region": 8747,
+      "detail": 1786
+    },
+    "evidence": "story-bulk-budget-tests-normal.log",
+    "earlierSmallerAllocation": "PG0.25CPU/512MiB run failed list383/298ms; retained in story-bulk-budget-tests.log and not claimed passing.",
+    "actualPlanAssertions": "Real retention page query returns20 rows; clean groups execute no story_article_inputs/gdelt_gkg payload reads. Obsolete blanket membership/subplan ban replaced; timing limits unchanged."
+  },
+  "finalOrdinaryMaintenance": {
+    "vacuumSeconds": 51.187,
+    "vacuumFull": false,
+    "spaceSeconds": 4.703,
+    "space": {
+      "phase": "space-map",
+      "method": "FSM estimates after VACUUM; not filesystem free bytes or all index fragmentation",
+      "recordedAtUtc": "2026-12-10T18:05:42.327191+00:00",
+      "applicationRelationBytes": 29395812352,
+      "reusableHeapAndToastBytesEstimate": 4830974720,
+      "reusableWholeBtreePageBytesEstimate": 585252864
+    },
+    "scope": "After native probe, before final optimized API; no repeat physical rebuild."
+  },
+  "cleanIntegrationVerification": {
+    "recordedAtUtc": "2026-12-10T18:50:18.503377+00:00",
+    "baseRevision": "98f3b240e7e6c048a7ef73ed4e96f8bc63008904",
+    "migrations": 46,
+    "scope": "Clean GEM-131 worktree, excludes unrelated uncommitted features. Fresh isolated pgvector PostgreSQL; no copy/source volume reused.",
+    "testReports": {
+      "surefire-reports": {
+        "tests": 197,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 3
+      },
+      "failsafe-reports": {
+        "tests": 125,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 6
+      }
+    },
+    "execution": "Full mvn verify identified only stale StoryQueryServicePostgresIT fixtures. After test-only7d/clock/member-fixture correction, all8 cases passed test-compile failsafe:integration-test failsafe:verify. All other full-run suites had passed; no production-code changes.",
+    "existingSkippedTests": 9,
+    "monitorUnitTests": 66,
+    "playwrightTests": 26,
+    "monitorBuild": "passed; existing chunk-size warning",
+    "ciTestDefaultCorrection": "DataRetentionPostgresIT now uses localhost5432/gne and standard gne fixture credentials, so CI does not silently skip its18 cases."
+  },
+  "integrationEvidenceLocation": "Linear GEM-131 will record the confirmed remote main commit and CI result after authorized protected integration."
+}
