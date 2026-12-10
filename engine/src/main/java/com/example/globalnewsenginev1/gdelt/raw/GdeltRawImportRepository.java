@@ -27,14 +27,14 @@ class GdeltRawImportRepository {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    List<Instant> failedWindowTimestamps(int limit) {
+    List<Instant> failedWindowTimestamps(int limit, Instant cutoff) {
         return jdbcTemplate.query("""
                 SELECT DISTINCT source_timestamp
                 FROM gdelt_import_files
-                WHERE status = 'FAILED'
+                WHERE status = 'FAILED' AND source_timestamp >= ?
                 ORDER BY source_timestamp
                 LIMIT ?
-                """, (resultSet, rowNum) -> resultSet.getTimestamp(1).toInstant(), limit);
+                """, (resultSet, rowNum) -> resultSet.getTimestamp(1).toInstant(), utc(cutoff), limit);
     }
 
     boolean isCompleted(GdeltDataset dataset, String sourceFile) {

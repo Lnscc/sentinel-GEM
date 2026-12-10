@@ -62,8 +62,7 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
       return;
     }
     const controller = new AbortController();
-    const from = new Date(Date.now() - Number(filters.hours) * 60 * 60 * 1000).toISOString();
-    const query = new URLSearchParams({ offset: "0", limit: String(PAGE_SIZE), sort: "priority", direction: "desc", from });
+    const query = new URLSearchParams({ offset: "0", limit: String(PAGE_SIZE), sort: "priority", direction: "desc", hours: filters.hours });
     if (debouncedQuery) query.set("q", debouncedQuery);
     if (filters.country.trim()) query.set("country", filters.country.trim());
     if (bounds) query.set("bounds", bounds);

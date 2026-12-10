@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, CircularProgress, Stack, Typography } from "@mui/material";
 import RecentProcessingRuns from "./RecentProcessingRuns";
 import StatisticSection from "./StatisticSection";
+import OperationsStatistics from "./OperationsStatistics";
 import { formatTimestamp, type StatisticsReport } from "./statisticsTypes";
 
 export default function StatisticsPage() {
@@ -39,7 +40,8 @@ export default function StatisticsPage() {
         <Typography variant="overline">Sentinel GEM · Betrieb</Typography>
         <Typography component="h1" variant="h2" sx={{ fontSize: "2.3rem", my: 1 }}>Statistik</Typography>
         <Typography color="text.secondary" sx={{ mb: 3 }}>Datenbestand, Verarbeitung und Aufwand mit denselben Definitionen wie in der Statistik-API.</Typography>
-        <Stack direction="row" sx={{ alignItems: "center", gap: 2, flexWrap: "wrap", mb: 2 }}>
+        <Typography color="text.secondary">Daten der letzten sieben Tage sind abrufbar.</Typography>
+      <Stack direction="row" sx={{ alignItems: "center", gap: 2, flexWrap: "wrap", mb: 2 }}>
           <Box component="label" htmlFor="statistics-period" sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             Zeitraum
             <Box component="select" id="statistics-period" value={hours} onChange={(event) => setHours(Number(event.target.value))}
@@ -48,7 +50,6 @@ export default function StatisticsPage() {
               <option value={6}>Letzte 6 Stunden</option>
               <option value={24}>Letzte 24 Stunden</option>
               <option value={168}>Letzte 7 Tage</option>
-              <option value={720}>Letzte 30 Tage</option>
             </Box>
           </Box>
           <Button variant="outlined" disabled={loading} onClick={() => setRefresh((value) => value + 1)}>Aktualisieren</Button>
@@ -65,6 +66,7 @@ export default function StatisticsPage() {
           <StatisticSection title="Zeitraum" description="Gespeicherte Messwerte im gewählten Zeitraum. Die jeweilige Definition benennt das maßgebliche Ereignis." metrics={report.metrics.filter((metric) => metric.scope === "PERIOD")} />
           <StatisticSection title="Laufzeit" description="Messwerte seit Beginn der jeweiligen Erfassung in dieser Engine-Instanz. Sie werden bei einem Neustart zurückgesetzt und sind keine historischen Zeitraumwerte." metrics={report.metrics.filter((metric) => metric.scope === "RUNTIME")} />
           <RecentProcessingRuns runs={report.recentRuns} />
+          {report.operations && <OperationsStatistics operations={report.operations} />}
         </>}
       </Box>
     </Box>

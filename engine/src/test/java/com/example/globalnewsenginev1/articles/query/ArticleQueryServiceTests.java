@@ -59,7 +59,8 @@ class ArticleQueryServiceTests {
                     tone_self_group_reference_density DOUBLE PRECISION, tone_word_count INTEGER,
                     created_at TIMESTAMP WITH TIME ZONE NOT NULL)
                 """);
-        queryService = new ArticleQueryService(jdbcTemplate);
+        queryService = new ArticleQueryService(jdbcTemplate, new com.example.globalnewsenginev1.retention.RetentionWindow(
+                java.time.Clock.fixed(Instant.parse("2026-07-05T00:00:00Z"), ZoneOffset.UTC)));
     }
 
     @Test
@@ -69,6 +70,22 @@ class ArticleQueryServiceTests {
         assertThat(queryService.topDomains(10)).isEmpty();
         assertThat(queryService.topThemes(10)).isEmpty();
         assertThat(queryService.articleDetail(42)).isEmpty();
+    }
+
+    @Test
+    void hidesExpiredArticlesWithoutRenewingTheirFirstSeenWindow() {
+        long expired = insertArticle("https://old.example/a", "old.example", "2026-06-27T23:59:59Z");
+        long boundary = insertArticle("https://new.example/b", "new.example", "2026-06-28T00:00:00Z");
+        jdbcTemplate.update("UPDATE articles SET updated_at = ? WHERE id = ?",
+                utc(Instant.parse("2026-07-04T12:00:00Z")), expired);
+
+        assertThat(queryService.latestArticles(0, 20).articles()).extracting(ArticleSummary::id)
+                .containsExactly(boundary);
+        assertThat(queryService.articleDetail(expired)).isEmpty();
+        assertThat(queryService.topDomains(10)).extracting(NamedCount::name).containsExactly("new.example");
+        assertThatIllegalArgumentException().isThrownBy(() -> queryService.searchArticles(
+                new ArticleSearchCriteria(null, null, Instant.parse("2026-06-27T00:00:00Z"), null,
+                        null, null, "desc"), 0, 20)).withMessageContaining("2026-06-28T00:00:00Z");
     }
 
     @Test

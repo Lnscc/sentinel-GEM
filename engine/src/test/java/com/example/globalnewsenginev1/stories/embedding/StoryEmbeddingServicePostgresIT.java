@@ -48,7 +48,9 @@ class StoryEmbeddingServicePostgresIT {
         jdbc.update("UPDATE story_clustering_versions SET status = 'SHADOW'");
         jdbc.execute("ALTER TABLE story_clustering_versions ENABLE TRIGGER USER");
         client = new FakeClient();
-        repository = new StoryEmbeddingRepository(jdbc);
+        repository = new StoryEmbeddingRepository(jdbc,
+                new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                        java.time.Instant.parse("2026-07-24T00:00:00Z"), java.time.ZoneOffset.UTC)));
         service = new StoryEmbeddingService(
                 repository, new StoryTitleNormalizer(), client,
                 new DataSourceTransactionManager(dataSource),
@@ -61,6 +63,18 @@ class StoryEmbeddingServicePostgresIT {
         if (adminDataSource != null && schemaName != null) {
             new JdbcTemplate(adminDataSource).execute("DROP SCHEMA IF EXISTS " + schemaName + " CASCADE");
         }
+    }
+
+    @Test
+    void neitherIncrementalNorRepairQueuesExpiredArticles() {
+        long expired = insertArticle("expired-window");
+        jdbc.update("UPDATE articles SET first_seen_at = ?, updated_at = ? WHERE id = ?",
+                timestamp.minusDays(8), timestamp.plusDays(1), expired);
+        long retained = insertArticle("retained-window");
+        assertThat(repository.findCandidates(100, false)).noneMatch(row -> row.articleId() == expired)
+                .anyMatch(row -> row.articleId() == retained);
+        assertThat(repository.findCandidates(100, true)).noneMatch(row -> row.articleId() == expired)
+                .anyMatch(row -> row.articleId() == retained);
     }
 
     @Test

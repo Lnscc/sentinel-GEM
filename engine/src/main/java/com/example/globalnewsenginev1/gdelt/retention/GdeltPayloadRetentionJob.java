@@ -1,8 +1,10 @@
 package com.example.globalnewsenginev1.gdelt.retention;
 
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -20,6 +22,10 @@ class GdeltPayloadRetentionJob {
     private final Duration retentionPeriod;
     private final int batchSize;
     private final int maxBatchesPerRun;
+    private CleanupRunRecorder cleanupRuns;
+
+    @Autowired
+    void setCleanupRuns(CleanupRunRecorder cleanupRuns) { this.cleanupRuns = cleanupRuns; }
 
     GdeltPayloadRetentionJob(
             GdeltPayloadRetentionService retentionService,
@@ -59,6 +65,7 @@ class GdeltPayloadRetentionJob {
                     total.eventsDeleted(), total.mentionsDeleted(), total.gkgDeleted(), cutoff,
                     elapsedMillis(startedAt));
         }
+        if (cleanupRuns != null) cleanupRuns.succeeded(CleanupRunRecorder.PAYLOAD, Instant.now());
     }
 
     private long elapsedMillis(long startedAt) {

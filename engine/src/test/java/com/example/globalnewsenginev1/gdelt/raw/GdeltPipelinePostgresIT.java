@@ -31,6 +31,9 @@ import java.util.zip.ZipOutputStream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GdeltPipelinePostgresIT {
+    private static final com.example.globalnewsenginev1.retention.RetentionWindow RETENTION =
+            new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                    java.time.Instant.parse("2026-07-06T00:00:00Z"), java.time.ZoneOffset.UTC));
 
     private HttpServer server;
     private DataSource adminDataSource;
@@ -78,7 +81,7 @@ class GdeltPipelinePostgresIT {
 
         URI baseUri = URI.create("http://localhost:" + server.getAddress().getPort() + "/gdeltv2");
         importer = new GdeltRawImporter(
-                jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri);
+                jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri, RETENTION);
     }
 
     @AfterEach
@@ -104,9 +107,9 @@ class GdeltPipelinePostgresIT {
         });
 
         GdeltRawToStagingTransformer transformer =
-                new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO);
+                new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO, RETENTION);
         ArticleExtractorService extractor = new ArticleExtractorService(
-                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer());
+                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer(), RETENTION);
 
         var transformed = transformer.transformCompletedRawRows(100);
         assertThat(transformed.eventsStaged()).isEqualTo(1);
@@ -123,9 +126,9 @@ class GdeltPipelinePostgresIT {
         assertThat(extractor.extractArticles(100).signalsCreated()).isEqualTo(3);
 
         GdeltRawToStagingTransformer restartedTransformer =
-                new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO);
+                new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO, RETENTION);
         ArticleExtractorService restartedExtractor = new ArticleExtractorService(
-                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer());
+                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer(), RETENTION);
 
         assertThat(importer.importWindow(timestamp)).allMatch(result -> result.skipped());
         var restartedTransformation = restartedTransformer.transformCompletedRawRows(100);

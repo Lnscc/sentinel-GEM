@@ -13,6 +13,7 @@ import com.example.globalnewsenginev1.gdelt.staging.parser.GdeltParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,10 +36,10 @@ public class GdeltRawToStagingTransformer {
     private final GdeltMentionParser mentionParser;
     private final GdeltGkgParser gkgParser;
     private final Duration retryDelay;
+    private final RetentionWindow retention;
     private final GkgValueNormalizer gkgValueNormalizer = new GkgValueNormalizer();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
-    @Autowired
     public GdeltRawToStagingTransformer(
             JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate,
@@ -46,6 +47,14 @@ public class GdeltRawToStagingTransformer {
     ) {
         this(jdbcTemplate, transactionTemplate, new GdeltEventParser(), new GdeltMentionParser(),
                 new GdeltGkgParser(), retryDelay);
+    }
+
+    @Autowired
+    public GdeltRawToStagingTransformer(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
+                                       @Value("${gdelt.staging.retry-delay:PT1M}") Duration retryDelay,
+                                       RetentionWindow retention) {
+        this(jdbcTemplate, transactionTemplate, new GdeltEventParser(), new GdeltMentionParser(),
+                new GdeltGkgParser(), retryDelay, retention);
     }
 
     GdeltRawToStagingTransformer(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate) {
@@ -61,12 +70,20 @@ public class GdeltRawToStagingTransformer {
             GdeltGkgParser gkgParser,
             Duration retryDelay
     ) {
+        this(jdbcTemplate, transactionTemplate, eventParser, mentionParser, gkgParser, retryDelay,
+                new RetentionWindow());
+    }
+
+    GdeltRawToStagingTransformer(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
+                                GdeltEventParser eventParser, GdeltMentionParser mentionParser,
+                                GdeltGkgParser gkgParser, Duration retryDelay, RetentionWindow retention) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
         this.eventParser = eventParser;
         this.mentionParser = mentionParser;
         this.gkgParser = gkgParser;
         this.retryDelay = retryDelay;
+        this.retention = retention;
     }
 
     public GdeltStagingResult transformCompletedRawRows(int batchSize) {
@@ -207,6 +224,7 @@ public class GdeltRawToStagingTransformer {
                 JOIN gdelt_import_files import_file ON import_file.id = raw.import_file_id
                 LEFT JOIN %s stage ON stage.%s = raw.id
                 WHERE import_file.status = 'COMPLETED'
+                  AND raw.source_timestamp >= ?
                   AND stage.%s IS NULL
                   AND NOT EXISTS (
                       SELECT 1
@@ -227,7 +245,7 @@ public class GdeltRawToStagingTransformer {
                 resultSet.getLong("row_number"),
                 resultSet.getString("raw_tsv"),
                 resultSet.getTimestamp("ingested_at").toInstant()
-        ), datasetType, utc(Instant.now().minus(retryDelay)), batchSize);
+        ), utc(retention.cutoff()), datasetType, utc(Instant.now().minus(retryDelay)), batchSize);
     }
 
     private void insertError(String datasetType, RawRow row, GdeltParseException exception) {

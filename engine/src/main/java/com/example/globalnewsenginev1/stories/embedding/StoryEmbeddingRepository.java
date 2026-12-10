@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.stories.embedding;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -13,9 +15,16 @@ import java.util.Optional;
 class StoryEmbeddingRepository {
 
     private final JdbcTemplate jdbcTemplate;
+    private final RetentionWindow retention;
 
     StoryEmbeddingRepository(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, new RetentionWindow());
+    }
+
+    @Autowired
+    StoryEmbeddingRepository(JdbcTemplate jdbcTemplate, RetentionWindow retention) {
         this.jdbcTemplate = jdbcTemplate;
+        this.retention = retention;
     }
 
     List<ArticleCandidate> findCandidates(int limit, boolean repairRun) {
@@ -73,6 +82,7 @@ class StoryEmbeddingRepository {
                 WHERE version.status IN ('SHADOW', 'ACTIVE')
                   %s
                   %s
+                  AND article.first_seen_at >= ?
                   AND (
                     current.id IS NULL
                     OR article.updated_at > current.created_at
@@ -329,6 +339,7 @@ class StoryEmbeddingRepository {
         if (versionId != null) parameters.add(versionId);
         if (versionKey != null) parameters.add(versionKey);
         if (watermark != null) parameters.add(Timestamp.from(watermark));
+        parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(limit);
         return parameters.toArray();
     }

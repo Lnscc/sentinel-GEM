@@ -1,6 +1,7 @@
 package com.example.globalnewsenginev1.stories.query;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,7 +35,8 @@ public class ExploreQueryService {
     private static final String ARTICLE_COUNTRIES = """
             SELECT DISTINCT location.value ->> 'countryCode' AS code
             """ + GKG_LOCATIONS + """
-            WHERE g.article_id IS NOT NULL AND NULLIF(TRIM(location.value ->> 'countryCode'), '') IS NOT NULL
+            JOIN articles article ON article.id = g.article_id
+            WHERE article.first_seen_at >= ? AND NULLIF(TRIM(location.value ->> 'countryCode'), '') IS NOT NULL
             ORDER BY code
             """;
 
@@ -75,13 +77,13 @@ public class ExploreQueryService {
     public Page<StoryResult> stories(String period, String query, String country, String domain, int page) {
         validatePage(page);
         Bounds range = period(period);
-        List<Object> parameters = new ArrayList<>(List.of(visibleVersion));
+        List<Object> parameters = new ArrayList<>(List.of(Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion));
         var criteria = new StorySearchCriteria(range.from(), range.to(), text("q", query), text("domain", domain),
                 text("country", country), null, null);
         String from = StoryQueryService.VISIBLE_STORY + StoryQueryService.filterClause(criteria, parameters, true);
         Bounds available = jdbc.queryForObject(
                 "SELECT MIN(story.effective_from), MAX(story.effective_to) " + StoryQueryService.VISIBLE_STORY,
-                (rs, row) -> bounds(rs), visibleVersion);
+                (rs, row) -> bounds(rs), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion);
         return page(page, from, parameters, """
                 SELECT story.public_id, story.representative_title, story.representative_domain,
                        story.effective_from, story.effective_to, story.member_count,
@@ -135,8 +137,8 @@ public class ExploreQueryService {
         if (!predicates.isEmpty()) {
             from += " WHERE " + String.join(" AND ", predicates);
         }
-        Bounds available = jdbc.queryForObject("SELECT MIN(first_seen_at), MAX(first_seen_at) FROM articles",
-                (rs, row) -> bounds(rs));
+        Bounds available = jdbc.queryForObject("SELECT MIN(first_seen_at), MAX(first_seen_at) FROM articles WHERE first_seen_at >= ?",
+                (rs, row) -> bounds(rs), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)));
         return page(page, from, parameters, ARTICLE_COLUMNS, List.of(visibleVersion),
                 "article.first_seen_at DESC, article.id ASC", available,
                 (rs, row) -> new ArticleResult(rs.getLong("id"), rs.getString("title"),
@@ -149,8 +151,8 @@ public class ExploreQueryService {
     public List<StoryCountry> countries(String view) {
         return switch (view) {
             case "stories" -> jdbc.query(StoryQueryService.STORY_COUNTRIES,
-                    (rs, row) -> country(rs.getString(1)), visibleVersion);
-            case "articles" -> jdbc.query(ARTICLE_COUNTRIES, (rs, row) -> country(rs.getString(1)));
+                    (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion);
+            case "articles" -> jdbc.query(ARTICLE_COUNTRIES, (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)));
             default -> throw new IllegalArgumentException("view must be stories or articles");
         };
     }
@@ -175,11 +177,8 @@ public class ExploreQueryService {
         Duration duration = switch (period) {
             case "24h" -> Duration.ofDays(1);
             case "7d" -> Duration.ofDays(7);
-            case "30d" -> Duration.ofDays(30);
-            case "all" -> null;
-            default -> throw new IllegalArgumentException("period must be 24h, 7d, 30d or all");
+            default -> throw new IllegalArgumentException("period must be 24h or 7d; data is retained for 168 hours");
         };
-        if (duration == null) return new Bounds(null, null);
         Instant now = clock.instant();
         return new Bounds(now.minus(duration), now);
     }

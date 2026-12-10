@@ -1,6 +1,8 @@
 package com.example.globalnewsenginev1.stories.api;
 
 import com.example.globalnewsenginev1.stories.query.StoryQueryService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -98,21 +100,25 @@ class StoryApiPerformanceBudgetIT {
     }
 
     @Test
-    void storyListUsesMaterializedValues() {
+    void storyListUsesMaterializedValues() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(postgres(schema));
-        String plan = jdbc.queryForObject("""
-                EXPLAIN (ANALYZE, FORMAT JSON)
-                SELECT story.public_id, story.representative_title, story.member_count, story.source_count
-                FROM stories story
-                JOIN story_clustering_versions version
-                  ON version.id = story.clustering_version_id AND version.version_key = 'budget-v1'
-                WHERE story.state <> 'SUPERSEDED'
+        var select=StoryQueryService.class.getDeclaredField("STORY_SELECT");
+        select.setAccessible(true);
+        String plan = jdbc.queryForObject("EXPLAIN (ANALYZE, FORMAT JSON) " + select.get(null) + """
                 ORDER BY story.independent_report_count DESC, story.effective_to DESC, story.public_id
                 LIMIT 20
-                """, (resultSet, rowNum) -> resultSet.getString(1));
+                """, (resultSet, rowNum) -> resultSet.getString(1),
+                java.sql.Timestamp.from(java.time.Instant.now().minus(java.time.Duration.ofDays(7))), "budget-v1");
+        JsonNode execution=new ObjectMapper().readTree(plan).get(0).path("Plan");
+        assertThat(execution.path("Actual Rows").asInt()).isEqualTo(20);
+        assertCleanProjectionSkipsPayloadReads(execution);
+    }
 
-        assertThat(plan).contains("\"Relation Name\": \"stories\"")
-                .doesNotContain("story_memberships", "gdelt_gkg", "SubPlan");
+    private static void assertCleanProjectionSkipsPayloadReads(JsonNode node) {
+        // Retention may inspect memberships, but clean groups must not rebuild inputs or GKG payload values.
+        if (List.of("story_article_inputs","gdelt_gkg").contains(node.path("Relation Name").asText()))
+            assertThat(node.path("Actual Loops").asLong()).as(node.path("Relation Name").asText()).isZero();
+        node.path("Plans").forEach(StoryApiPerformanceBudgetIT::assertCleanProjectionSkipsPayloadReads);
     }
 
     private void measure(String name, String path, long responseP95BudgetMs, long databaseP95BudgetMs,
@@ -139,6 +145,8 @@ class StoryApiPerformanceBudgetIT {
         long started = System.nanoTime();
         byte[] content = api.perform(get(path)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
+        if(path.startsWith("/stories?"))
+            assertThat(new ObjectMapper().readTree(content).path("stories").size()).isPositive();
         return new Sample(System.nanoTime() - started, DB_NANOS.get(), content.length);
     }
 
@@ -159,7 +167,8 @@ class StoryApiPerformanceBudgetIT {
         jdbc.execute("CREATE TABLE gdelt_events (id BIGINT PRIMARY KEY, article_id BIGINT, global_event_id BIGINT, source_url TEXT, action_geo_type INTEGER, action_geo_name TEXT, action_geo_country_code VARCHAR(16), action_geo_adm1_code VARCHAR(32), action_geo_latitude DOUBLE PRECISION, action_geo_longitude DOUBLE PRECISION, action_geo_feature_id VARCHAR(255))");
         jdbc.execute("CREATE TABLE gdelt_mentions (id BIGINT PRIMARY KEY, global_event_id BIGINT, mention_identifier TEXT, confidence INTEGER)");
         jdbc.execute("CREATE TABLE stories (id UUID PRIMARY KEY, public_id UUID, clustering_version_id BIGINT, representative_article_ref VARCHAR(64), state VARCHAR(16), effective_from TIMESTAMPTZ, effective_to TIMESTAMPTZ, representative_article_id BIGINT, representative_canonical_url TEXT, representative_domain TEXT, representative_first_seen_at TIMESTAMPTZ, representative_title TEXT, representative_published_at TIMESTAMPTZ, representative_main_image_url TEXT, member_count INTEGER, source_count INTEGER, independent_report_count INTEGER)");
-        jdbc.execute("CREATE TABLE story_memberships (story_id UUID, clustering_version_id BIGINT, article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT)");
+        jdbc.execute("CREATE TABLE story_memberships (story_id UUID, clustering_version_id BIGINT, article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT,article_ref TEXT,article_input_fingerprint TEXT, UNIQUE(clustering_version_id,article_ref,current_marker))");
+        jdbc.execute("CREATE TABLE story_article_inputs(clustering_version_id BIGINT,article_ref TEXT,article_input_fingerprint TEXT,effective_at TIMESTAMPTZ,title_input_hash TEXT,normalized_title TEXT,PRIMARY KEY(clustering_version_id,article_ref,article_input_fingerprint))");
         jdbc.execute("CREATE TABLE story_locations (story_id UUID, rank INTEGER, name TEXT, country_code VARCHAR(16), region_code VARCHAR(32), latitude DOUBLE PRECISION, longitude DOUBLE PRECISION, source VARCHAR(64), confidence INTEGER, supporting_articles INTEGER, supporting_domains INTEGER)");
         jdbc.execute("CREATE INDEX idx_story_locations_primary_country_region ON story_locations (country_code, region_code, rank, story_id)");
         jdbc.execute("CREATE INDEX idx_story_locations_primary_region ON story_locations (region_code, rank, story_id)");
@@ -167,6 +176,8 @@ class StoryApiPerformanceBudgetIT {
         jdbc.execute("CREATE INDEX idx_stories_list_member_count ON stories (clustering_version_id, member_count DESC, public_id)");
         jdbc.execute("CREATE INDEX idx_stories_list_priority ON stories (clustering_version_id, independent_report_count DESC, effective_to DESC, public_id)");
         jdbc.execute("CREATE INDEX ON story_memberships (story_id, clustering_version_id, current_marker)");
+        jdbc.execute("CREATE INDEX ON articles(first_seen_at,id)");
+        jdbc.execute("CREATE INDEX ON story_memberships(article_id,story_id) WHERE current_marker=1");
         jdbc.execute("CREATE INDEX ON gdelt_events (article_id)");
         jdbc.execute("CREATE INDEX ON gdelt_mentions (global_event_id, mention_identifier)");
     }
@@ -200,9 +211,14 @@ class StoryApiPerformanceBudgetIT {
         jdbc.update("""
                 INSERT INTO story_memberships
                 SELECT ('10000000-0000-0000-0000-' || lpad(story::text, 12, '0'))::uuid,
-                       1, story + member * ?, 1, 'MATCHED_COMPONENT'
+                       1, story + member * ?, 1, 'MATCHED_COMPONENT',
+                       md5((story + member * ?)::text),md5((story + member * ?)::text)
                 FROM generate_series(1, ?) story CROSS JOIN generate_series(0, 2) member
-                """, STORY_COUNT, STORY_COUNT);
+                """, STORY_COUNT, STORY_COUNT, STORY_COUNT, STORY_COUNT);
+        jdbc.execute("""
+                INSERT INTO story_article_inputs
+                SELECT 1,url_hash,url_hash,first_seen_at,url_hash,'Input title' FROM articles
+                """);
         jdbc.update("""
                 INSERT INTO gdelt_events
                 SELECT i, i, i, 'https://news.example/story-' || i, 3, 'Location ' || (i % 120),

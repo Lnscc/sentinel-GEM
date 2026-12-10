@@ -1,8 +1,10 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.CannotAcquireLockException;
@@ -31,13 +33,18 @@ class StorySnapshotRetention {
     private final int maxBatches;
     private final Duration statementTimeout;
     private final Duration lockTimeout;
+    private final StorySnapshotRetentionPreparation preparation;
+    private CleanupRunRecorder cleanupRuns;
+
+    @Autowired
+    void setCleanupRuns(CleanupRunRecorder cleanupRuns) { this.cleanupRuns = cleanupRuns; }
 
     StorySnapshotRetention(
             JdbcTemplate jdbc,
             PlatformTransactionManager transactionManager,
             @Value("${stories.snapshots.retention.minimum-age:PT30M}") Duration minimumAge,
-            @Value("${stories.snapshots.retention.batch-size:10000}") int batchSize,
-            @Value("${stories.snapshots.retention.max-batches-per-run:8}") int maxBatches,
+            @Value("${stories.snapshots.retention.batch-size:5000}") int batchSize,
+            @Value("${stories.snapshots.retention.max-batches-per-run:32}") int maxBatches,
             @Value("${stories.snapshots.retention.statement-timeout:PT2S}") Duration statementTimeout,
             @Value("${stories.snapshots.retention.lock-timeout:PT0.25S}") Duration lockTimeout,
             @Value("${stories.snapshots.retention.transaction-timeout:PT5S}") Duration transactionTimeout
@@ -58,21 +65,25 @@ class StorySnapshotRetention {
         this.maxBatches = maxBatches;
         this.statementTimeout = statementTimeout;
         this.lockTimeout = lockTimeout;
+        this.preparation = new StorySnapshotRetentionPreparation(jdbc);
     }
 
     @Scheduled(
+            scheduler = "snapshotMaintenanceScheduler",
             initialDelayString = "${stories.snapshots.retention.initial-delay:PT2M}",
             fixedDelayString = "${stories.snapshots.retention.poll-interval:PT1M}"
     )
     void compactSnapshots() {
         Instant cutoff = Instant.now().minus(minimumAge);
         int remainingBatches = maxBatches;
+        boolean successful = true;
         for (long version : jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class)) {
             while (remainingBatches > 0) {
                 Batch batch;
                 try {
                     batch = compactBatch(version, cutoff);
                 } catch (QueryTimeoutException | CannotAcquireLockException | TransactionTimedOutException exception) {
+                    successful = false;
                     remainingBatches--;
                     // A rolled-back batch is safe to retry at the next poll; let publishers proceed now.
                     LOGGER.warn("Story snapshot retention yielded: version={} reason={}",
@@ -87,6 +98,7 @@ class StorySnapshotRetention {
             }
             if (remainingBatches == 0) break;
         }
+        if (successful && cleanupRuns != null) cleanupRuns.succeeded(CleanupRunRecorder.SNAPSHOT, Instant.now());
     }
 
     Batch compactBatch(long version, Instant cutoff) {
@@ -98,11 +110,17 @@ class StorySnapshotRetention {
                     lockTimeout.toMillis() + "ms");
             if (!Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT pg_try_advisory_xact_lock(?)", Boolean.class, version))) {
-                return null;
+                throw new CannotAcquireLockException("Snapshot retention version is busy");
             }
             Long snapshot = nextSnapshot(version, cutoff);
             if (snapshot == null) return null;
             long archiveStarted = System.nanoTime();
+            if (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM story_snapshot_retention WHERE snapshot_id = ?)
+                    """, Boolean.class, snapshot)) && !preparation.isComplete(snapshot)) {
+                preparation.prepareBatch(snapshot);
+                return new Batch(snapshot, 0, 0, false, (System.nanoTime() - archiveStarted) / 1_000_000, 0);
+            }
             archive(snapshot);
             long archiveMillis = (System.nanoTime() - archiveStarted) / 1_000_000;
             jdbc.execute("SET LOCAL stories.snapshot_retention = 'on'");
@@ -115,6 +133,7 @@ class StorySnapshotRetention {
                         SET completed_at = CURRENT_TIMESTAMP, kept_pair_ids = NULL
                         WHERE snapshot_id = ?
                         """, snapshot);
+                jdbc.update("DELETE FROM story_snapshot_retention_preparation WHERE snapshot_id = ?", snapshot);
             }
             return new Batch(snapshot, pairs, members, complete, archiveMillis, 0);
         });
@@ -142,52 +161,53 @@ class StorySnapshotRetention {
                 )
                 SELECT run.snapshot_id
                 FROM story_processing_runs run
-                JOIN story_publish_commits commit ON commit.run_id = run.id
+                JOIN story_snapshots snapshot ON snapshot.id = run.snapshot_id
+                LEFT JOIN story_publish_commits commit ON commit.run_id = run.id
                 LEFT JOIN story_snapshot_retention archive ON archive.snapshot_id = run.snapshot_id
+                LEFT JOIN story_snapshot_retention_preparation preparation ON preparation.snapshot_id = run.snapshot_id
                 WHERE run.clustering_version_id = ? AND run.run_mode = 'INCREMENTAL'
-                  AND run.status = 'SUCCEEDED' AND run.completed_at < ?
+                  AND run.completed_at < ?
                   AND archive.completed_at IS NULL
                   AND NOT EXISTS (
                       SELECT 1 FROM story_processing_runs other
                       WHERE other.snapshot_id = run.snapshot_id AND other.id <> run.id
                   )
-                  AND NOT EXISTS (SELECT 1 FROM recent WHERE recent.id = commit.id)
-                  AND NOT EXISTS (SELECT 1 FROM releases WHERE releases.id = commit.id)
-                ORDER BY commit.id
+                  AND (
+                    (run.status = 'SUCCEEDED' AND commit.id IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM recent WHERE recent.id = commit.id)
+                      AND NOT EXISTS (SELECT 1 FROM releases WHERE releases.id = commit.id))
+                    OR (run.status IN ('FAILED', 'DISCARDED') AND commit.id IS NULL
+                      AND EXISTS (
+                        SELECT 1 FROM story_publish_commits newer
+                        JOIN story_processing_runs succeeded ON succeeded.id = newer.run_id
+                        JOIN story_snapshots published ON published.id = newer.snapshot_id
+                        WHERE newer.clustering_version_id = run.clustering_version_id
+                          AND succeeded.status = 'SUCCEEDED'
+                          AND published.snapshot_watermark > snapshot.snapshot_watermark
+                      ))
+                  )
+                ORDER BY (archive.snapshot_id IS NULL), (preparation.snapshot_id IS NULL),
+                         snapshot.created_at, snapshot.id, run.id
                 LIMIT 1
                 """, (rs, rowNum) -> rs.getLong(1), version, RECENT_PUBLISHED_SNAPSHOTS,
                 version, version, Timestamp.from(cutoff)).stream().findFirst().orElse(null);
     }
 
     private void archive(long snapshot) {
-        // Keep exact stats plus the medoid comparison (or closest available pair) for each assignment.
+        // Preparation committed first: a failed delete retries this small insert without rescanning members/evidence.
         jdbc.update("""
                 INSERT INTO story_snapshot_retention (snapshot_id, article_id_deltas, kept_pair_ids)
-                SELECT ?, ARRAY(
-                    SELECT input.article_id - LAG(input.article_id, 1, 0)
-                        OVER (ORDER BY input.article_id)
-                    FROM story_snapshot_members member
-                    JOIN story_article_inputs input ON input.id = member.article_input_id
-                    WHERE member.snapshot_id = ? ORDER BY input.article_id
-                ), ARRAY(
-                    SELECT DISTINCT evidence.id
-                    FROM story_assignment_decisions assignment
-                    CROSS JOIN LATERAL (
-                        SELECT pair.id FROM story_pair_decisions pair
-                        WHERE pair.snapshot_id = assignment.snapshot_id
-                          AND (pair.left_article_input_id = assignment.article_input_id
-                            OR pair.right_article_input_id = assignment.article_input_id)
-                        ORDER BY (
-                            CASE WHEN pair.left_article_input_id = assignment.article_input_id
-                                THEN pair.right_article_ref ELSE pair.left_article_ref END
-                            = assignment.best_comparison_article_ref
-                        ) DESC NULLS LAST, pair.cosine_similarity DESC, pair.id
-                        LIMIT 1
-                    ) evidence
-                    WHERE assignment.snapshot_id = ?
+                SELECT preparation.snapshot_id, preparation.article_id_deltas, ARRAY(
+                    SELECT pair_id FROM story_snapshot_retention_prepared_pairs kept
+                    WHERE kept.snapshot_id = preparation.snapshot_id ORDER BY pair_id
                 )
-                WHERE NOT EXISTS (SELECT 1 FROM story_snapshot_retention WHERE snapshot_id = ?)
-                """, snapshot, snapshot, snapshot, snapshot);
+                FROM story_snapshot_retention_preparation preparation
+                JOIN story_processing_runs run ON run.snapshot_id = preparation.snapshot_id
+                WHERE preparation.snapshot_id = ? AND preparation.pairs_complete
+                  AND preparation.article_id_deltas IS NOT NULL
+                  AND preparation.run_fencing_token = run.fencing_token
+                  AND NOT EXISTS (SELECT 1 FROM story_snapshot_retention WHERE snapshot_id = ?)
+                """, snapshot, snapshot);
     }
 
     private int deletePairs(long snapshot) {
@@ -207,10 +227,21 @@ class StorySnapshotRetention {
     }
 
     private int deleteMembers(long snapshot) {
+        int removed = 0;
+        while (removed < batchSize) {
+            int limit = Math.min(1000, batchSize - removed);
+            int chunk = deleteMemberChunk(snapshot, limit);
+            removed += chunk;
+            if (chunk < limit) break;
+        }
+        return removed;
+    }
+
+    private int deleteMemberChunk(long snapshot, int limit) {
         return jdbc.update("""
                 DELETE FROM story_snapshot_members target
-                WHERE target.snapshot_id = ? AND target.article_input_id IN (
-                    SELECT member.article_input_id FROM story_snapshot_members member
+                USING (
+                    SELECT member.ctid FROM story_snapshot_members member
                     WHERE member.snapshot_id = ?
                       AND NOT EXISTS (
                           SELECT 1 FROM story_assignment_decisions assignment
@@ -227,9 +258,11 @@ class StorySnapshotRetention {
                           WHERE pair.snapshot_id = member.snapshot_id
                             AND pair.right_article_input_id = member.article_input_id
                       )
+                    ORDER BY member.article_input_id
                     LIMIT ?
-                )
-                """, snapshot, snapshot, batchSize);
+                ) doomed
+                WHERE target.ctid = doomed.ctid
+                """, snapshot, limit);
     }
 
     record Batch(long snapshotId, int removedPairs, int removedMembers, boolean complete,

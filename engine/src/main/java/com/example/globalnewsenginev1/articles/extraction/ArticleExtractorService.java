@@ -4,6 +4,8 @@ import com.example.globalnewsenginev1.articles.normalization.ArticleUrlNormaliza
 import com.example.globalnewsenginev1.articles.normalization.ArticleUrlNormalizer;
 import com.example.globalnewsenginev1.articles.normalization.NormalizedArticleUrl;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,15 +23,23 @@ public class ArticleExtractorService {
     private final JdbcTemplate jdbcTemplate;
     private final TransactionTemplate transactionTemplate;
     private final ArticleUrlNormalizer urlNormalizer;
+    private final RetentionWindow retention;
 
     public ArticleExtractorService(
             JdbcTemplate jdbcTemplate,
             TransactionTemplate transactionTemplate,
             ArticleUrlNormalizer urlNormalizer
     ) {
+        this(jdbcTemplate, transactionTemplate, urlNormalizer, new RetentionWindow());
+    }
+
+    @Autowired
+    public ArticleExtractorService(JdbcTemplate jdbcTemplate, TransactionTemplate transactionTemplate,
+                                   ArticleUrlNormalizer urlNormalizer, RetentionWindow retention) {
         this.jdbcTemplate = jdbcTemplate;
         this.transactionTemplate = transactionTemplate;
         this.urlNormalizer = urlNormalizer;
+        this.retention = retention;
     }
 
     public ArticleExtractionResult extractArticles(int batchSize) {
@@ -50,6 +60,7 @@ public class ArticleExtractorService {
                 LEFT JOIN article_extraction_errors error
                     ON error.signal_type = 'EVENTS' AND error.source_id = event.id
                 WHERE event.article_id IS NULL
+                  AND event.source_timestamp >= ?
                   AND error.source_id IS NULL
                 ORDER BY event.id
                 LIMIT ?
@@ -68,7 +79,7 @@ public class ArticleExtractorService {
                     nullableDouble(resultSet, "avg_tone"),
                     null);
             process(signal, counters);
-        }, batchSize);
+        }, utc(retention.cutoff()), batchSize);
         return counters.result();
     }
 
@@ -81,6 +92,7 @@ public class ArticleExtractorService {
                 LEFT JOIN article_extraction_errors error
                     ON error.signal_type = 'MENTIONS' AND error.source_id = mention.id
                 WHERE mention.article_id IS NULL
+                  AND mention.source_timestamp >= ?
                   AND error.source_id IS NULL
                 ORDER BY mention.id
                 LIMIT ?
@@ -99,7 +111,7 @@ public class ArticleExtractorService {
                     nullableDouble(resultSet, "mention_doc_tone"),
                     null);
             process(signal, counters);
-        }, batchSize);
+        }, utc(retention.cutoff()), batchSize);
         return counters.result();
     }
 
@@ -111,6 +123,7 @@ public class ArticleExtractorService {
                 LEFT JOIN article_extraction_errors error
                     ON error.signal_type = 'GKG' AND error.source_id = gkg.id
                 WHERE gkg.article_id IS NULL
+                  AND gkg.source_timestamp >= ?
                   AND error.source_id IS NULL
                 ORDER BY gkg.id
                 LIMIT ?
@@ -120,7 +133,7 @@ public class ArticleExtractorService {
                     resultSet.getTimestamp("source_timestamp").toInstant(),
                     resultSet.getString("document_identifier"));
             processGkg(record, counters);
-        }, batchSize);
+        }, utc(retention.cutoff()), batchSize);
         return counters.result();
     }
 

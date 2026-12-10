@@ -23,7 +23,7 @@ export default function useMapPositions(filters: StoryFilterValues, refreshKey: 
     setIsLoading(true);
     if (debouncedQuery !== query) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ from: new Date(Date.now() - Number(filters.hours) * 3_600_000).toISOString() });
+    const params = new URLSearchParams({ hours: filters.hours });
     if (query) params.set("q", query);
     if (country) params.set("country", country);
     fetch(`/api/stories/map-positions?${params}`, { signal: controller.signal })

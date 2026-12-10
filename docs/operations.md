@@ -1,5 +1,61 @@
 # Operations
 
+## Rollierende Sieben-Tage-Aufbewahrung
+
+GEM-131 begrenzt Artikel, Stories und Statistik auf 168 Stunden. Der feste
+Artikel-Zeitanker ist `first_seen_at`; Updates verlaengern die Lebensdauer nicht.
+Abhaengige Inputs, Embeddings und Belege werden konsistent mitbereinigt.
+Quell-, Import- und Laufdaten haben eigene feste urspruengliche Zeitanker.
+Abgelaufene Quellmeldungen werden nicht erneut importiert oder verarbeitet.
+Eine spaetere neue Quellmeldung mit derselben bereits geloeschten URL ist eine
+neue Artikelidentitaet; es wird keine unbegrenzt wachsende URL-Sperrliste gefuehrt.
+
+Der Gesamtbereinigungsjob ist mit `DATA_RETENTION_ENABLED=false` standardmaessig
+ausgeschaltet. `DATA_RETENTION_BATCH_SIZE` und `DATA_RETENTION_MAX_BATCHES_PER_RUN`
+begrenzen die Arbeit pro Wartungsdurchlauf. `DATA_RETENTION_MEMBER_BATCH_SIZE`
+begrenzt die stark vervielfachten Snapshot-Mitgliedschaften separat (Standard: 5.000).
+Compose reicht diese vier Variablen aus `.env` an die Engine weiter.
+Er nutzt die bestehenden
+Versionssperren und gibt laufenden Publikationen Vorrang. Frische Laeufe und
+Embedding-Versuche werden kurzzeitig geschuetzt, abgelaufene Leases nicht.
+Die kleine Snapshot-Metadatenbereinigung hat ein separates Ein-Sekunden-Budget.
+Bei Zeit- oder Locklimit wird sie verschoben; konsistente Artikel- und
+Quellbereinigung kann trotzdem committen. `moreWork` kennzeichnet verbleibende Arbeit.
+Die bestehende fruehere Snapshot-Verdichtung bleibt notwendig; sieben Tage
+Produktbestand bedeuten nicht sieben Tage aller periodischen Vollkopien.
+Sie setzt begonnene Vorbereitung fort und waehlt danach chronologisch nach
+Snapshot-Erstellzeit, damit neue erfolgreiche Laeufe alte Fehlversuche nicht
+verdraengen. `stories.snapshots.article-sets.backfill.enabled` bleibt im Normalbetrieb
+aktiv, damit exakte Artikelmengen bereits waehrend der Schonfrist vorbereitet werden.
+Auch ein fachlich unveraenderter Fuenf-Minuten-Lauf kann eine neue Vollkopie erzeugen;
+der Kapazitaetsnachweis muss deshalb bis zu 288 Zustaende pro Tag beruecksichtigen.
+
+Vor Aktivierung muss die neue Gesamtbereinigung auf einer isolierten Kopie
+inklusive mehrerer Zeitfenster und Datenzufluss geprueft werden. Die Migration
+baut zusaetzliche Fremdschluessel-Indizes auf und benoetigt Platz sowie ein
+Wartungsfenster. Eine fast volle Produktivplatte reicht dafuer nicht aus.
+Auch Loeschungen geben Platz zunaechst zur Wiederverwendung frei; physische
+Verkleinerung und Erstabbau benoetigen eine gesondert vorbereitete Migration.
+Bei grossem Erstabbau auch normale VACUUM-Durchlaeufe einplanen: viele bereits
+geloeschte Indexeintraege koennen selbst indizierte Leerheitspruefungen ueber das
+Zeitlimit treiben. Ein normales VACUUM entfernt diese Eintraege, ohne eine
+vollstaendige Tabellenreorganisation zu verlangen.
+Im Live-Betrieb Autovacuum aktiv lassen und seine tatsaechliche Aufholrate
+unter der Hintergrundlast pruefen; komprimierte Kopietests mit manuellen
+VACUUM-Durchlaeufen ersetzen diesen Nachweis nicht.
+Sicherung, Restoreprobe, benoetigte temporaere Reserve und Rueckweg sind vor
+einem produktiven Lauf festzuhalten. Die alte gesperrte Datenbank sowie separate
+Backups sind kein Ziel des Jobs. Externes Anwendungsarchiv und dauerhafte
+historische Verfuegbarkeit sind vorerst nicht Bestandteil.
+
+Der [isolierte Nachweis vom 10. Dezember](performance/seven-day-retention-2026-12-09.json)
+enthaelt einen Replay ueber 14 simulierte Tage, native Verdichtung und eine
+Kapazitaetsrechnung. Das gemeinsame Wartungsmodell erreicht zeitweise neun
+Vollzustaende; sechs sind keine garantierte Platzgrenze. Der Nachweis ersetzt
+weder reale VPS-IOPS noch die normale Pipeline- und Vordergrundlastpruefung in
+GEM-129. Groesse, Zusatzreserve und der vorbereitete physische Erstabbau sind
+deshalb gemeinsam zu bewerten.
+
 ## Start
 
 ```powershell
@@ -248,12 +304,23 @@ muessen weiterhin hinsichtlich Laufzeit und Speicher vermessen werden.
 ### Aufbewahrung der Story-Snapshot-Daten
 
 Die Aufbewahrung ist nach der [isolierten 107k-Pruefung](performance/story-snapshot-retention-2026-11-26.md)
-standardmaessig eingeschaltet. `STORIES_SNAPSHOTS_RETENTION_ENABLED=false` schaltet
-sie explizit aus. Der Job verdichtet ausschliesslich aeltere,
-erfolgreich publizierte inkrementelle Snapshots. Die drei neuesten Publikationen pro
+standardmaessig eingeschaltet. Die [223k-Nachpruefung](performance/gem129-statistics-retention-2026-11-29.md)
+begruendet kleinere Batches unter denselben Zeitgrenzen.
+Die [Nachpruefung vom 1. Dezember](performance/gem129-checkpointed-retention-2026-12-01.md)
+dokumentiert fortsetzbare Vorbereitung, kompakte Statistikmengen und deren
+Pruefung bei inzwischen groesseren Snapshots.
+`STORIES_SNAPSHOTS_RETENTION_ENABLED=false` schaltet
+sie explizit aus. Der Job verdichtet aeltere, erfolgreich publizierte inkrementelle
+Snapshots sowie einzelne fehlgeschlagene oder verworfene inkrementelle Laeufe ohne
+Publikation, sobald ein erfolgreicher publizierter Snapshot derselben Version einen
+hoeheren Wasserstand hat. Die drei neuesten Publikationen pro
 Version und Laeufe mit Abschluss in den letzten 30 Minuten bleiben vollstaendig erhalten.
 Dasselbe gilt fuer die Freigabebasis, Backfill, Reprocessing und wiederholbare Laeufe.
 Story-Zuordnungen und aktuelle Mitgliedschaften bleiben verfuegbar.
+Begonnene Archive werden zuerst abgeschlossen; danach haben erfolgreiche
+Publikationen Vorrang vor ueberholten Fehlversuchen. Bereits teilweise archivierte
+Snapshots werden nicht erneut als Retry verwendet. Laufprotokolle, globale
+Artikel-Inputs und Embedding-Artefakte bleiben erhalten.
 
 Ein verdichteter Snapshot behaelt maximal ein Diagnosepaar pro Assignment-Entscheidung
 und die von diesen Entscheidungen und Paaren referenzierten Snapshot-Mitglieder.
@@ -267,10 +334,46 @@ Snapshots je Version. Freigabe-, Backfill- und Reprocessing-Snapshots, laufende 
 ein eventueller Bereinigungsrueckstand kommen hinzu.
 
 Der Job startet nach zwei Minuten und wartet eine Minute zwischen Durchlaeufen.
-Standardmaessig verarbeitet er hoechstens acht Transaktionen je Durchlauf und entfernt
-pro Transaktion bis zu 10.000 Zeilen je Tabelle. Das Log meldet Snapshot-ID und die
-entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Auch die atomare Archivvorbereitung
-unterliegt Zeitgrenzen; sie schreibt keine teilweise sichtbare Artikelstatistik.
+Aufbewahrung und Artikelmengen-Nachbereitung teilen einen eigenen Scheduler
+`snapshotMaintenanceScheduler` mit genau einem Thread. Boots Standardscheduler
+bedient weiterhin die regulaeren Import-, Embedding- und Story-Jobs seriell.
+Die Wartung kann dadurch bei freier Versionssperre auch waehrend eines langen
+Vordergrundjobs fortschreiten. Waehrend Freeze oder Publikation wartet sie ueber
+den unveraenderten nichtblockierenden Lockversuch auf einen spaeteren Poll.
+CPU-/RAM-Grenzen und die folgenden Arbeitsbudgets gelten weiterhin; parallele
+Datenbank-I/O ist bei der Live-Abnahme mit zu beobachten.
+Standardmaessig verarbeitet er hoechstens 32 Transaktionen je Durchlauf und entfernt
+pro Transaktion bis zu 5.000 Zeilen je Tabelle, maximal 160.000 je Tabelle und Poll.
+Das hoehere Pollbudget schafft mehr Aufholreserve fuer vorhandene Althistorie
+und wachsende Vollkopien. Das Log meldet Snapshot-ID und die
+entfernten Zeilen sowie `archiveMs` und `elapsedMs`. Die Archivvorbereitung
+unterliegt denselben Zeitgrenzen und speichert ihren Fortschritt zwischen Batches.
+Sie schreibt keine teilweise sichtbare Artikelstatistik.
+Die Mitgliedsloeschung adressiert die ausgewaehlten Tupel im selben Statement,
+statt fuer jeden Batch den gesamten verbleibenden Snapshot erneut einzulesen.
+Je SQL-Statement werden hoechstens 1.000 Mitglieder geloescht, damit die
+zeilenweisen Fremdschluesselpruefungen das Statementbudget einhalten koennen.
+Die Teilabfragen teilen sich dieselbe Transaktion mit weiterhin hoechstens
+5.000 Mitgliedern und fuenf Sekunden Budget; ein Fehler rollt alle Teile zurueck.
+Migration V40 ergaenzt unter PostgreSQL einen abdeckenden Index auf
+`story_article_inputs (id) INCLUDE (article_id)` fuer Archivierung und Statistik.
+Der Index wird beim Anwendungsstart transaktional aufgebaut; er aendert keine
+Artikeldaten und erhoeht keine Zeit- oder Speichergrenzen.
+V41 setzt fuer `story_snapshot_members` den `autovacuum_vacuum_scale_factor`
+auf `0.01`, damit geloeschte Versionen frueher normale Wartung ausloesen.
+V42 setzt fuer `story_article_inputs` den
+`autovacuum_vacuum_insert_scale_factor` auf `0.01`. Das unterstuetzt die zeitnahe
+Pflege der Sichtbarkeitskarte fuer heapfreie Zugriffe ueber V40.
+V43 setzt ausschliesslich fuer `story_snapshot_members` das native
+`autovacuum_vacuum_cost_limit` auf `50` und den `autovacuum_vacuum_cost_delay`
+auf `10` Millisekunden. Diese Kostensteuerung drosselt die automatische Wartung;
+sie ist kein harter I/O-Deckel und kann deren Laufzeit verlaengern. Ihre Wirkung
+auf I/O-Konkurrenz, API-Laufzeiten und Bereinigungsrueckstand muss beobachtet werden.
+Alle Overrides gelten nur fuer die jeweilige Tabelle. Globale Einstellungen,
+Basisschwellen und Analyze-Parameter bleiben unveraendert, ebenso die
+Retentionsbatches von 5.000 Zeilen mit maximal 32 Batches und deren Zeitgrenzen.
+Der Job muss trotzdem mehr Mitglieder verdichten als neu hinzukommen;
+die Wartungseinstellung ersetzt keinen Durchsatznachweis.
 
 ```properties
 stories.snapshots.retention.statement-timeout=PT2S
@@ -284,8 +387,9 @@ gesamten aktuellen Batch einschliesslich einer neu angelegten Archivzeile zuruec
 Der naechste Poll setzt am letzten erfolgreich committeten Batch fort; ein
 Prozessneustart braucht keinen zusaetzlichen Fortschrittsstand. Bei Zeitueberschreitung
 meldet der Job `yielded`, gibt die Versionssperre frei und bearbeitet diese Version
-erst im naechsten Poll weiter. Acht Batchversuche mit je fuenf Sekunden begrenzen
-die Bereinigungsarbeit eines Polls; auch abgebrochene Versuche zaehlen, andere
+erst im naechsten Poll weiter. 32 Batchversuche mit je fuenf Sekunden begrenzen
+die Bereinigungsarbeit eines Polls auf maximal 160 Sekunden bei den Standardwerten.
+Auch abgebrochene Versuche zaehlen, andere
 Versionen teilen dieses Batchbudget. Leere Versionen werden nur kurz geprueft.
 Wiederholte Timeouts sind kein erfolgreicher Abbau: Rueckstand und Archivkosten
 pruefen, bei langsamen Loeschungen die Batchgroesse senken. Die Archivvorbereitung
@@ -293,12 +397,39 @@ muss im gemessenen Zeitbudget abschliessen, bevor eine Aktivierung freigegeben w
 
 PostgreSQL kann freigegebene Seiten nach dem regulaeren Vacuum
 wiederverwenden. Fuer die Messung des Speicherbudgets die physischen Tabellengroessen
-ueber mehrere Laeufe beobachten. Die Migration legt vier Indizes an. Fuer den
-Migrationsstart entsprechend Platz fuer Indizes und WAL vorhalten.
+ueber mehrere Laeufe beobachten. Die Aufbewahrungsmigrationen ergaenzen Indizes.
+Fuer den Migrationsstart entsprechend Platz fuer Indizes und WAL vorhalten.
 
-Die Artikelstatistik liest die archivierten ID-Abstaende im angefragten Zeitraum fuer
-die exakte Zahl unterschiedlicher Artikel. Im synthetischen Test dauerte die Abfrage
-mit 288 verdichteten Snapshots dieser Groesse rund neun Sekunden.
+V44 speichert exakte, komprimierte Artikelmengen je Snapshot. Neue Snapshots bauen
+sie vor Abschluss ihrer Freeze-Transaktion auf. Vorhandene erfolgreiche Snapshots
+werden standardmaessig nach zehn Sekunden in einem Hintergrundlauf nachbereitet:
+
+```properties
+stories.snapshots.article-sets.backfill.enabled=true
+stories.snapshots.article-sets.backfill.initial-delay=PT10S
+stories.snapshots.article-sets.backfill.poll-interval=PT1S
+```
+
+Dieser Lauf bevorzugt die aktive Version und dort noch nicht archivierte, neuere
+Snapshots. Er beginnt hoechstens 16 Seiten mit je 5.000 Eingaben und startet nach
+einer Sekunde keine weitere Seite im selben Poll. Jede Seite erhaelt eine eigene
+Transaktion mit zwei Sekunden Transaktions-, einer Sekunde Statement- und
+50 Millisekunden Lockbudget.
+Er versucht denselben Versions-Lock ohne Wartezeit. Unvollstaendige Mengen sind
+fuer die Statistik unsichtbar; bis zum Abschluss bleibt deren exakter bisheriger
+Lesepfad aktiv. Fertige Mengen sind durch einen PostgreSQL-Trigger unveraenderlich.
+
+V45 ergaenzt getrennte Vorbereitungsdaten fuer die Retention. Je Batch wird eine
+Artikelmengen-Seite, die Archiv-ID-Abstandsliste oder eine Seite mit hoechstens
+256 Assignment-Entscheidungen vorbereitet. Auch leere Evidenzseiten verschieben
+den gespeicherten Cursor. Bei einem neuen Run-Fencing-Token wird nur die
+Paarvorbereitung neu begonnen. Der sichtbare Archivmarker entsteht erst nach
+vollstaendiger Vorbereitung zusammen mit den ersten Loeschungen. Scheitert diese
+Transaktion, bleiben vorher committete Vorbereitungsschritte erhalten. Nach
+Abschluss werden die temporaeren Vorbereitungsdaten entfernt; die kompakte
+Artikelmenge bleibt fuer die Statistik erhalten. Schutzregeln und Zeitgrenzen
+werden dadurch nicht gelockert. Snapshot-Mitglieder bleiben weiterhin Vollkopien;
+der Fix beseitigt deren blockierte Bereinigung, nicht deren Erzeugung.
 
 Vor dem ersten Betrieb mit vorhandenen Altdaten eine verifizierte Sicherung und
 ausreichenden Platz fuer WAL und Archiv vorhalten. Beim Rollout vorhandene explizite
@@ -361,6 +492,41 @@ diese Datei bei jedem Compose-Start. Auf dem VPS die Compose-Befehle mit
 neu publizierten Story-Eintrag aus dieser Version pruefen.
 Bei einer verorteten Story muss dieselbe ID auch in `/api/stories/map-positions` und
 im entsprechenden Kartenzeitraum sichtbar sein.
+
+### Begrenzte inkrementelle Rueckstaulaeufe
+
+`stories.snapshots.incremental.max-changed-articles` begrenzt einen regulaeren
+inkrementellen Lauf in der ausgelieferten Konfiguration auf 500 neue oder geaenderte, fertig
+eingebettete Artikel. Neueste Artikel haben Vorrang, damit ein Rueckstau die
+aktuelle Karte nicht bis zum vollstaendigen Aufholen leer haelt. Der restliche
+Rueckstau bleibt fuer spaetere Laeufe offen. Bei dauerhaft hoeherem Eingang als
+Verarbeitungsdurchsatz koennen aeltere Aenderungen entsprechend warten.
+Der bisherige VPS-Override ist damit auch im Repository hinterlegt und bleibt
+bei einem Deployment ohne zusaetzliche JVM-Property erhalten.
+
+Noch nicht ausgewaehlte Aenderungen bestehender Mitglieder behalten ihren zuletzt
+veroeffentlichten Titel, Fingerprint und Embedding-Artefakt aus dem geschuetzten
+Assignment-Snapshot. Kandidatenzeitfenster und betroffene Gruppen werden weiterhin
+vollstaendig verglichen; Backfill und Reprocessing bleiben unveraendert.
+
+Das Artikellimit ist kein absolutes Vektor- oder Heap-Limit: zeitlich verstreute
+historische Korrekturen und grosse betroffene Gruppen koennen weiterhin viele
+Kandidaten benoetigen. Fuer eine Wiederaufnahme zunaechst kleine Batches, Heap,
+Laufdauer, API-Antwortzeiten und Snapshot-Aufbewahrung beobachten. Jeder Batch
+schreibt weiterhin einen vollstaendigen logischen Snapshot. Ein schnellerer
+Scheduler-Takt allein behebt deshalb keinen Durchsatzengpass.
+
+Nach einem JVM-Absturz kann ein Lauf bis zum Ablauf von
+`stories.snapshots.claim-timeout` als `RUNNING` gelten. Schnelle `reused`-Laeufe
+waehrend dieser Frist sind kein Nachweis neuer Veroeffentlichungen. Fuer den
+Betriebsnachweis erfolgreiche neue Laeufe und aktuelle verortete Stories pruefen.
+
+Ein weiterer Engpass kann die Veroeffentlichung abgelaufener, unveraenderter
+Stories sein. Die Menge der Stories mit neuer Mitgliederevidenz wird deshalb
+unkorreliert abgefragt und per `NOT IN` ausgeschlossen. `story_memberships.story_id`
+ist nicht NULL. Ein korreliertes `NOT EXISTS` konnte bei unterschaetzten Zeilenzahlen
+einen quadratischen Nested-Loop-Anti-Join erzeugen. Bei einer Diagnose zuerst
+`EXPLAIN` ohne `ANALYZE` verwenden, statt die teure Abfrage zusaetzlich auszufuehren.
 
 ## Importstatus
 

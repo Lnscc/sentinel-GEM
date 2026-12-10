@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
+
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -102,6 +104,9 @@ class StorySnapshotRepository {
                 JOIN story_snapshots snapshot ON snapshot.id = run.snapshot_id
                 WHERE run.clustering_version_id = ?
                   AND run.run_mode = ?
+                  AND snapshot.snapshot_watermark >= ?
+                  AND NOT EXISTS (SELECT 1 FROM story_snapshot_retention archive
+                                  WHERE archive.snapshot_id = run.snapshot_id)
                   AND (
                     run.status = 'FAILED'
                     OR (run.status = 'RUNNING' AND run.started_at <= ?)
@@ -117,7 +122,8 @@ class StorySnapshotRepository {
                         resultSet.getString("snapshot_input_hash"),
                         false),
                 resultSet.getInt("member_count")),
-                versionId, mode.name(), Timestamp.from(now.minus(claimTimeout)))
+                versionId, mode.name(), Timestamp.from(now.minus(RetentionWindow.PERIOD)),
+                Timestamp.from(now.minus(claimTimeout)))
                 .stream().findFirst();
     }
 
@@ -139,6 +145,10 @@ class StorySnapshotRepository {
     }
 
     List<SnapshotInput> findSnapshotInputs(long versionId, Instant watermark) {
+        return findSnapshotInputs(versionId, watermark, watermark.minus(RetentionWindow.PERIOD));
+    }
+
+    List<SnapshotInput> findSnapshotInputs(long versionId, Instant watermark, Instant cutoff) {
         return jdbcTemplate.query("""
                 SELECT input.id AS article_input_id, input.article_ref,
                        input.article_input_fingerprint, input.effective_at,
@@ -151,6 +161,8 @@ class StorySnapshotRepository {
                  AND input.embedding_status = 'READY' AND artifact.status = 'READY'
                  AND input.effective_at <= ?
                 WHERE input.clustering_version_id = ?
+                  AND EXISTS (SELECT 1 FROM articles article
+                              WHERE article.id = input.article_id AND article.first_seen_at >= ?)
                   AND input.current_marker = 1
                   AND input.input_disposition = 'INCLUDE'
                   AND (input.effective_at <= ? OR EXISTS (
@@ -170,7 +182,86 @@ class StorySnapshotRepository {
                 resultSet.getString("vector_hash"),
                 null,
                 resultSet.getInt("embedding_dimension")),
-                Timestamp.from(watermark), versionId, Timestamp.from(watermark));
+                Timestamp.from(watermark), versionId, Timestamp.from(cutoff), Timestamp.from(watermark));
+    }
+
+    List<SnapshotInput> findIncrementalSnapshotInputs(long versionId, Instant watermark, int maxChanges) {
+        return findIncrementalSnapshotInputs(versionId, watermark, maxChanges,
+                watermark.minus(RetentionWindow.PERIOD));
+    }
+
+    List<SnapshotInput> findIncrementalSnapshotInputs(long versionId, Instant watermark, int maxChanges,
+                                                     Instant cutoff) {
+        if (maxChanges <= 0) throw new IllegalArgumentException("maxChanges must be positive");
+        return jdbcTemplate.query(connection -> {
+            var statement = connection.prepareStatement("""
+                WITH changes AS MATERIALIZED (
+                    SELECT input.id, input.article_ref, input.article_input_fingerprint,
+                           input.normalized_title, input.embedding_artifact_id, artifact.vector_hash
+                    FROM story_article_inputs input
+                    JOIN story_embedding_artifacts artifact ON artifact.id = input.embedding_artifact_id
+                    LEFT JOIN story_memberships membership
+                      ON membership.clustering_version_id = input.clustering_version_id
+                     AND membership.article_ref = input.article_ref AND membership.current_marker = 1
+                    WHERE input.clustering_version_id = ? AND input.current_marker = 1
+                      AND EXISTS (SELECT 1 FROM articles article
+                                  WHERE article.id = input.article_id AND article.first_seen_at >= ?)
+                      AND input.input_disposition = 'INCLUDE' AND input.embedding_status = 'READY'
+                      AND artifact.status = 'READY' AND input.effective_at <= ?
+                      AND (membership.id IS NULL
+                        OR membership.article_input_fingerprint <> input.article_input_fingerprint)
+                    ORDER BY input.effective_at DESC, input.article_ref DESC LIMIT ?
+                ), frozen AS (
+                    SELECT id AS article_input_id, article_ref, article_input_fingerprint,
+                           normalized_title, embedding_artifact_id, vector_hash FROM changes
+                    UNION ALL
+                    SELECT member.article_input_id, member.article_ref, member.article_input_fingerprint,
+                           member.normalized_title, member.embedding_artifact_id, member.vector_hash
+                    FROM story_memberships membership
+                    JOIN story_assignment_decisions decision ON decision.id = membership.decision_id
+                    JOIN story_snapshot_members member
+                      ON member.snapshot_id = decision.snapshot_id
+                     AND member.article_input_id = decision.article_input_id
+                    WHERE membership.clustering_version_id = ? AND membership.current_marker = 1
+                      AND NOT EXISTS (SELECT 1 FROM changes WHERE changes.article_ref = membership.article_ref)
+                    UNION ALL
+                    SELECT input.id, input.article_ref, input.article_input_fingerprint,
+                           input.normalized_title, NULL::bigint, NULL::varchar
+                    FROM story_article_inputs input
+                    LEFT JOIN story_embedding_artifacts artifact ON artifact.id = input.embedding_artifact_id
+                    WHERE input.clustering_version_id = ? AND input.current_marker = 1
+                      AND input.input_disposition = 'INCLUDE' AND input.effective_at <= ?
+                      AND (input.embedding_status <> 'READY' OR artifact.status IS DISTINCT FROM 'READY')
+                      AND NOT EXISTS (SELECT 1 FROM story_memberships membership
+                        WHERE membership.clustering_version_id = input.clustering_version_id
+                          AND membership.article_ref = input.article_ref AND membership.current_marker = 1)
+                )
+                SELECT input.id AS article_input_id, frozen.article_ref,
+                       frozen.article_input_fingerprint, input.effective_at, input.effective_at_source,
+                       frozen.normalized_title, input.title_input_hash,
+                       frozen.embedding_artifact_id, frozen.vector_hash, artifact.embedding_dimension
+                FROM frozen JOIN story_article_inputs input ON input.id = frozen.article_input_id
+                LEFT JOIN story_embedding_artifacts artifact ON artifact.id = frozen.embedding_artifact_id
+                WHERE EXISTS (SELECT 1 FROM articles article
+                              WHERE article.id = input.article_id AND article.first_seen_at >= ?)
+                ORDER BY input.effective_at, frozen.article_ref
+                """);
+            statement.setLong(1, versionId);
+            statement.setTimestamp(2, Timestamp.from(cutoff));
+            statement.setTimestamp(3, Timestamp.from(watermark));
+            statement.setInt(4, maxChanges);
+            statement.setLong(5, versionId);
+            statement.setLong(6, versionId);
+            statement.setTimestamp(7, Timestamp.from(watermark));
+            statement.setTimestamp(8, Timestamp.from(cutoff));
+            statement.setFetchSize(256);
+            return statement;
+        }, (row, index) -> new SnapshotInput(row.getLong("article_input_id"),
+                row.getString("article_ref"), row.getString("article_input_fingerprint"),
+                row.getTimestamp("effective_at").toInstant(), row.getString("effective_at_source"),
+                row.getString("normalized_title"), row.getString("title_input_hash"),
+                row.getLong("embedding_artifact_id"), row.getString("vector_hash"), null,
+                row.getInt("embedding_dimension")));
     }
 
     Snapshot ensureSnapshot(
@@ -238,6 +329,10 @@ class StorySnapshotRepository {
         if (memberCount != inputs.size()) {
             throw new IllegalStateException(
                     "Snapshot member count differs from its canonical input");
+        }
+        var articleSets = new SnapshotArticleSets(jdbcTemplate);
+        while (!articleSets.prepareBatch(snapshot.id(), 5000)) {
+            // Freeze the complete set in the same transaction as the immutable members.
         }
         return snapshot;
     }
@@ -454,19 +549,32 @@ class StorySnapshotRepository {
     }
 
     List<ExistingAssignment> findExistingAssignments(long versionId) {
+        return findExistingAssignments(versionId, Instant.EPOCH);
+    }
+
+    List<ExistingAssignment> findExistingAssignments(long versionId, Instant cutoff) {
         return jdbcTemplate.query("""
                 SELECT membership.article_ref, membership.story_id,
-                       story.representative_article_ref
+                       (SELECT candidate.article_ref FROM story_memberships candidate
+                        JOIN articles retained ON retained.id = candidate.article_id
+                        WHERE candidate.story_id = story.id AND candidate.current_marker = 1
+                          AND retained.first_seen_at >= ?
+                        ORDER BY (candidate.article_ref = story.representative_article_ref) DESC,
+                                 retained.first_seen_at, candidate.article_ref LIMIT 1)
+                           AS representative_article_ref
                 FROM story_memberships membership
                 JOIN stories story ON story.id = membership.story_id
+                JOIN articles article ON article.id = membership.article_id
                 WHERE membership.clustering_version_id = ?
+                  AND article.first_seen_at >= ?
                   AND membership.current_marker = 1
                   AND story.state <> 'SUPERSEDED'
                 ORDER BY membership.article_ref
                 """, (resultSet, rowNum) -> new ExistingAssignment(
                 resultSet.getString("article_ref"),
                 resultSet.getObject("story_id", UUID.class),
-                resultSet.getString("representative_article_ref")), versionId);
+                resultSet.getString("representative_article_ref")),
+                Timestamp.from(cutoff), versionId, Timestamp.from(cutoff));
     }
 
     void insertDecision(

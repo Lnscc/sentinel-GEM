@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Sentinel-GEM Statistics API",
-    "description": "Statistics contracts; see docs/statistics.md. Uses the baseUrl from Local.postman_environment.json. The 503 branch requires an unavailable database and is otherwise skipped. Story metrics and STORY runs require an ACTIVE configured version. For each SHADOW, RETIRED and missing-version scenario, configure the server accordingly and set expectedVisibleVersionStatus to SHADOW, RETIRED or MISSING; MISSING expects a null status. Non-story metrics remain available.",
+    "description": "Statistics contracts; see docs/statistics.md. Uses the baseUrl from Local.postman_environment.json. The 503 branch covers an unavailable database or the 45-second server budget. To verify it, use an isolated database with a deliberately blocked statistics query; never inject load into production. For that first request set expectedStatisticsStatus=503; the default is 200. Story metrics and STORY runs require an ACTIVE configured version. For each SHADOW, RETIRED and missing-version scenario, configure the server accordingly and set expectedVisibleVersionStatus to SHADOW, RETIRED or MISSING; MISSING expects a null status. Non-story metrics remain available.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -9,9 +9,21 @@
       "name": "Statistik – Standardzeitraum und Vertrag",
       "request": { "method": "GET", "url": "{{baseUrl}}/statistics" },
       "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-        "pm.test('Status ist 200', () => pm.response.to.have.status(200));",
+        "pm.test('Erwarteter Erfolgs- oder Fehlerstatus', () => { const expected = Number(pm.variables.get('expectedStatisticsStatus') || 200); pm.expect([200, 503]).to.include(expected); pm.response.to.have.status(expected); });",
+        "pm.test('Antwort bleibt unter der Gatewayfrist', () => pm.expect(pm.response.responseTime).to.be.below(60000));",
         "if (pm.response.code === 200) {",
         "  const body = pm.response.json();",
+        "  pm.test('Betriebsmessungen bleiben separat und definieren ihren Messstand', () => {",
+        "    const op = body.operations; pm.expect(op).to.be.an('object');",
+        "    pm.expect(op).to.include.all.keys('measuredAt','lastAttemptAt','unavailableReason','stale','metrics','storageHistory','cleanups');",
+        "    pm.expect(op.stale).to.be.a('boolean');",
+        "    ['measuredAt','lastAttemptAt'].forEach(key => pm.expect(op[key] === null || Number.isFinite(Date.parse(op[key]))).to.eql(true));",
+        "    pm.expect(op.metrics).to.be.an('array'); pm.expect(op.storageHistory).to.be.an('array'); pm.expect(op.cleanups).to.be.an('array');",
+        "    if (op.measuredAt === null) { pm.expect(op.stale).to.eql(true); pm.expect(op.unavailableReason).to.be.a('string').that.is.not.empty; }",
+        "    op.metrics.forEach(m => { pm.expect(m).to.include.all.keys('id','group','label','value','unit','scope','definition','from','to','unavailableReason'); pm.expect(m.scope).to.eql('INVENTORY'); pm.expect(m.unit).to.be.a('string').that.is.not.empty; pm.expect(Number.isFinite(Date.parse(m.to))).to.eql(true); if (m.value === null) pm.expect(m.unavailableReason).to.be.a('string').that.is.not.empty; else pm.expect(Number.isFinite(m.value) && m.value >= 0).to.eql(true); });",
+        "    let previous = -Infinity; op.storageHistory.forEach(row => { const at = Date.parse(row.measuredAt); pm.expect(at).to.be.at.least(Date.parse(body.generatedAt)-168*3600000).and.at.most(Date.parse(body.generatedAt)); pm.expect(at).to.be.at.least(previous); previous=at; ['databaseBytes','diskTotalBytes','diskUsedBytes','diskAvailableBytes'].forEach(key => pm.expect(row[key] === null || (Number.isFinite(row[key]) && row[key] >= 0)).to.eql(true)); });",
+        "    op.cleanups.forEach(job => { pm.expect(job).to.include.all.keys('id','label','enabled','measuredAt','lastSuccessAt','eligible','protectedRows','capped','definition','unavailableReason'); pm.expect(job.enabled).to.be.a('boolean'); pm.expect(job.capped).to.be.a('boolean'); pm.expect(Number.isFinite(Date.parse(job.measuredAt))).to.eql(true); pm.expect(job.lastSuccessAt === null || Number.isFinite(Date.parse(job.lastSuccessAt))).to.eql(true); ['eligible','protectedRows'].forEach(key => pm.expect(job[key] === null || (Number.isInteger(job[key]) && job[key] >= 0)).to.eql(true)); if (job.eligible === null || job.protectedRows === null) pm.expect(job.unavailableReason).to.be.a('string').that.is.not.empty; });",
+        "  });",
         "  pm.test('Only ACTIVE versions expose story metrics and runs', () => {",
         "    const expected = pm.variables.get('expectedVisibleVersionStatus') || 'ACTIVE';",
         "    pm.expect(['ACTIVE', 'SHADOW', 'RETIRED', 'MISSING']).to.include(expected);",
@@ -67,15 +79,17 @@
       "request": { "method": "GET", "url": "{{baseUrl}}/statistics?hours=168" },
       "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
         "pm.test('Status ist 200', () => pm.response.to.have.status(200));",
+        "pm.test('Antwort bleibt unter der Gatewayfrist', () => pm.expect(pm.response.responseTime).to.be.below(60000));",
         "pm.test('Sieben Tage werden von der Serverzeit abgeleitet', () => { const body = pm.response.json(); pm.expect(Date.parse(body.period.to) - Date.parse(body.period.from)).to.eql(168 * 3600000); pm.expect(body.period.to).to.eql(body.generatedAt); });"
       ] } }]
     },
     {
-      "name": "Statistik – expliziter historischer Zeitraum",
-      "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-11-01T00:00:00Z&to=2026-11-02T00:00:00Z" },
+      "name": "Statistik - expliziter Zeitraum innerhalb der Aufbewahrung",
+      "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from={{retainedFrom}}&to={{retainedTo}}" },
       "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
         "pm.test('Status ist 200', () => pm.response.to.have.status(200));",
-        "pm.test('Zeitraumbezüge bleiben erhalten', () => { const body = pm.response.json(); pm.expect(Date.parse(body.period.from)).to.eql(Date.parse('2026-11-01T00:00:00Z')); pm.expect(Date.parse(body.period.to)).to.eql(Date.parse('2026-11-02T00:00:00Z')); body.metrics.filter(m => m.scope === 'PERIOD').forEach(m => { pm.expect(m.from).to.eql(body.period.from); pm.expect(m.to).to.eql(body.period.to); }); });"
+        "pm.test('Antwort bleibt unter der Gatewayfrist', () => pm.expect(pm.response.responseTime).to.be.below(60000));",
+        "pm.test('Explizite Zeitraumgrenzen bleiben erhalten', () => { const body = pm.response.json(); pm.expect(Date.parse(body.period.from)).to.eql(Date.parse(pm.variables.get('retainedFrom'))); pm.expect(Date.parse(body.period.to)).to.eql(Date.parse(pm.variables.get('retainedTo'))); body.metrics.filter(m => m.scope === 'PERIOD').forEach(m => { pm.expect(m.from).to.eql(body.period.from); pm.expect(m.to).to.eql(body.period.to); }); });"
       ] } }]
     },
     {
@@ -90,10 +104,54 @@
         { "name": "Mehrdeutiger Zeitraum", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?hours=24&from=2026-11-18T00:00:00Z" } },
         { "name": "Ungültiger Zeitstempel", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=invalid" } },
         { "name": "Leerer Zeitstempel", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=" } },
-        { "name": "Umgekehrte Grenzen", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z" } },
-        { "name": "Zeitraum größer als 31 Tage", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z" } },
+        { "name": "Umgekehrte Grenzen", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from={{retainedTo}}&to={{retainedFrom}}" } },
+        { "name": "Zeitraum größer als 7 Tage", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z" } },
         { "name": "Zukunftszeitraum", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?to=2999-01-01T00:00:00Z" } }
       ]
+    },
+    {
+      "name": "Statistik - mehr als sieben Tage",
+      "request": { "method": "GET", "url": "{{baseUrl}}/statistics?hours=169" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Expected status', () => pm.response.to.have.status(400));",
+        "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+      ] } }]
+    },
+    {
+      "name": "Statistik - abgelaufenes Intervall",
+      "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2000-01-01T00:00:00Z&to=2000-01-02T00:00:00Z" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Expected status', () => pm.response.to.have.status(400));",
+        "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+      ] } }]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const retainedTo = Date.now() - 1000;",
+          "pm.variables.set('retainedTo', new Date(retainedTo).toISOString());",
+          "pm.variables.set('retainedFrom', new Date(retainedTo - 86400000).toISOString());"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Seven-day availability is explicit', () => {",
+          "  pm.expect(pm.response.headers.get('X-Data-Retention-Hours')).to.eql('168');",
+          "  const from = Date.parse(pm.response.headers.get('X-Data-Available-From'));",
+          "  const to = Date.parse(pm.response.headers.get('X-Data-Available-To'));",
+          "  pm.expect(Number.isFinite(from) && Number.isFinite(to)).to.eql(true);",
+          "  pm.expect(to - from).to.eql(168 * 3600000);",
+          "});"
+        ]
+      }
     }
   ]
 }

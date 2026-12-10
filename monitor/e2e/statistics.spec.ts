@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { OperationsStatisticsReport, StatisticMetric } from "../src/features/statistics/statisticsTypes";
 
 const from = "2026-11-17T12:00:00Z";
 const to = "2026-11-18T12:00:00Z";
@@ -16,6 +17,42 @@ const report = {
   ],
   recentRuns: [{ kind: "IMPORT", status: "COMPLETED", startedAt: "2026-11-18T11:55:00Z", completedAt: "2026-11-18T11:56:00Z" }, { kind: "STORY", status: "RUNNING", startedAt: "2026-11-18T11:57:00Z", completedAt: null }],
 };
+
+function operations(): OperationsStatisticsReport {
+  const metric = (id: string, label: string, value: number | null, unit = "Bytes", group = "storage"): StatisticMetric => ({
+    id, label, value, unit, group, scope: "INVENTORY", from: null, to,
+    definition: "Aktueller Messwert der Datenbank oder ihres Datenträgers.", unavailableReason: value === null ? "Messpfad nicht konfiguriert." : null,
+  });
+  const gib = 1024 ** 3;
+  return {
+    measuredAt: to, lastAttemptAt: to, stale: false, unavailableReason: null,
+    metrics: [
+      metric("databaseBytes", "Datenbank gesamt", 8 * gib),
+      metric("databaseDataBytes", "Daten einschließlich TOAST", 6 * gib),
+      metric("databaseIndexBytes", "Indizes", 2 * gib),
+      metric("gdeltBytes", "GDELT-Roh-/Fachdaten", 2 * gib),
+      metric("articleBytes", "Artikel", gib),
+      metric("embeddingBytes", "Embeddings", gib),
+      metric("storyBytes", "Stories und Snapshots", 4 * gib),
+      metric("diskTotalBytes", "Datenträger gesamt", 40 * gib),
+      metric("diskUsedBytes", "Datenträger belegt", 20 * gib),
+      metric("diskAvailableBytes", "Datenträger verfügbar", 18 * gib),
+      metric("diskUsedPercent", "Datenträgerauslastung", 50, "%"),
+      { ...metric("lastImportAge", "Alter des letzten erfolgreichen Imports", 180, "Sekunden", "freshness"), from: "2026-11-18T11:57:00Z" },
+      { ...metric("lastStoryAge", "Alter des letzten erfolgreichen Story-Laufs", 300, "Sekunden", "freshness"), from: "2026-11-18T11:55:00Z" },
+    ],
+    storageHistory: Array.from({ length: 10 }, (_, index) => ({
+      measuredAt: new Date(Date.parse(to) - (9 - index) * 5 * 60_000).toISOString(),
+      databaseBytes: index === 4 ? null : (7.5 + index * 0.05) * gib,
+      diskTotalBytes: 40 * gib, diskUsedBytes: (19.5 + index * 0.05) * gib, diskAvailableBytes: (18.5 - index * 0.05) * gib,
+    })),
+    cleanups: [
+      { id: "data", label: "Sieben-Tage-Bereinigung", enabled: true, measuredAt: to, lastSuccessAt: "2026-11-18T11:59:00Z", eligible: 0, protectedRows: 12, capped: false, definition: "Abgelaufene Artikel; laufende Verarbeitung bleibt geschützt.", unavailableReason: null },
+      { id: "payload", label: "Payload-Bereinigung", enabled: true, measuredAt: to, lastSuccessAt: null, eligible: 10000, protectedRows: 20, capped: true, definition: "Begrenzte Messung abgelaufener Rohdaten.", unavailableReason: null },
+      { id: "snapshot", label: "Snapshot-Verdichtung", enabled: false, measuredAt: to, lastSuccessAt: null, eligible: null, protectedRows: null, capped: false, definition: "Geschützte Veröffentlichungsstände bleiben erhalten.", unavailableReason: "Messung derzeit nicht verfügbar." },
+    ],
+  };
+}
 
 test("Hauptmenü öffnet Statistik per Tastatur und markiert den aktuellen Bereich", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 750 });
@@ -91,4 +128,48 @@ test("Ladefehler anzeigen, erneut laden und leeren Zeitraum erklären", async ({
   await page.getByText("Keine Verarbeitungsläufe in diesem Zeitraum vorhanden.").scrollIntoViewIfNeeded();
   await expect(page.getByText("Keine Verarbeitungsläufe in diesem Zeitraum vorhanden.")).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+for (const width of [390, 1280]) {
+  test(`Betriebszustand und Speicherverlauf bei ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("**/api/statistics?**", (route) => route.fulfill({ json: { ...report, operations: operations() } }));
+    await page.goto("/statistics");
+    const storage = page.getByRole("region", { name: "Speicherbelegung", exact: true });
+    await storage.scrollIntoViewIfNeeded();
+    await expect(storage.getByText("8 GiB", { exact: true })).toBeVisible();
+    await expect(storage.getByText("40 GiB", { exact: true })).toBeVisible();
+    expect(await page.locator("html").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("speicherbelegung.png") });
+    const history = page.getByRole("region", { name: "Speicherverlauf", exact: true });
+    await history.scrollIntoViewIfNeeded();
+    await expect(history.getByRole("img")).toBeVisible();
+    await history.locator("summary").click();
+    await expect(history.getByRole("table", { name: "Speichermessungen" })).toBeVisible();
+    await expect(history.getByText("Nicht verfügbar", { exact: true })).toBeVisible();
+    expect(await page.locator("html").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await history.screenshot({ path: testInfo.outputPath("speicherverlauf.png") });
+    const cleanup = page.getByRole("region", { name: "Bereinigung", exact: true });
+    await cleanup.scrollIntoViewIfNeeded();
+    await expect(cleanup.getByText("Bereinigungsfähiger Rückstand: 0 Datensätze.", { exact: true })).toBeVisible();
+    await expect(cleanup.getByText(/Die Anzahlen sind Untergrenzen/)).toBeVisible();
+    await cleanup.screenshot({ path: testInfo.outputPath("bereinigung.png") });
+    await page.getByRole("heading", { name: "Datenaktualität", exact: true }).scrollIntoViewIfNeeded();
+    await expect(page.getByText("Alter des letzten erfolgreichen Imports", { exact: true })).toBeVisible();
+  });
+}
+
+test("Zusätzliche Messfehler lassen vorhandene Statistik und letzten Messstand sichtbar", async ({ page }) => {
+  const state = operations();
+  state.stale = true;
+  state.unavailableReason = "Der letzte zusätzliche Messversuch ist fehlgeschlagen.";
+  state.metrics = state.metrics.map((metric) => metric.id === "diskAvailableBytes" ? { ...metric, value: null, unavailableReason: "Messpfad nicht konfiguriert." } : metric);
+  await page.route("**/api/statistics?**", (route) => route.fulfill({ json: { ...report, operations: state } }));
+  await page.goto("/statistics");
+  await expect(page.getByText("123.456", { exact: true })).toBeVisible();
+  await page.getByRole("region", { name: "Betriebszustand", exact: true }).scrollIntoViewIfNeeded();
+  await expect(page.getByText(/Betriebsmesswerte sind veraltet/)).toBeVisible();
+  await expect(page.getByText(state.unavailableReason, { exact: true })).toBeVisible();
+  await expect(page.getByText(/Messpfad nicht konfiguriert/)).toBeVisible();
+  await expect(page.getByText("8 GiB", { exact: true }).first()).toBeVisible();
 });

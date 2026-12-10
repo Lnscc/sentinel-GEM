@@ -3,11 +3,15 @@ package com.example.globalnewsenginev1.stories.query;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
+import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -48,16 +52,9 @@ public class StoryQueryService {
             story.representative_main_image_url AS main_image_url
             """;
 
-    static final String VISIBLE_STORY = """
-            FROM stories story
-            JOIN story_clustering_versions version
-              ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
-            LEFT JOIN story_locations primary_location
-              ON primary_location.story_id = story.id AND primary_location.rank = 1
-            WHERE story.state <> 'SUPERSEDED'
-            """;
+    static final String VISIBLE_STORY = RetainedStorySql.FROM;
 
-    static final String STORY_COUNTRIES = "SELECT DISTINCT primary_location.country_code " + VISIBLE_STORY
+    static final String STORY_COUNTRIES = "SELECT DISTINCT primary_location.country_code " + RetainedStorySql.MAP_FROM
             + " AND primary_location.country_code IS NOT NULL AND TRIM(primary_location.country_code) <> ''"
             + " ORDER BY primary_location.country_code";
 
@@ -84,15 +81,22 @@ public class StoryQueryService {
               ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
             JOIN articles article ON article.id = member.article_id
             WHERE story.public_id = ? AND story.state <> 'SUPERSEDED'
-              AND member.current_marker = 1
+              AND member.current_marker = 1 AND article.first_seen_at >= ?
             ORDER BY article.first_seen_at ASC, article.id ASC
             """;
 
     private final JdbcTemplate jdbcTemplate;
     private final String visibleVersion;
+    private final RetentionWindow retention;
 
+    public StoryQueryService(JdbcTemplate jdbcTemplate, String visibleVersion) {
+        this(jdbcTemplate, visibleVersion, new RetentionWindow());
+    }
+
+    @Autowired
     public StoryQueryService(JdbcTemplate jdbcTemplate,
-                             @Value("${stories.visible-version}") String visibleVersion) {
+                             @Value("${stories.visible-version}") String visibleVersion, RetentionWindow retention) {
+        this.retention = retention;
         this.jdbcTemplate = jdbcTemplate;
         this.visibleVersion = visibleVersion;
     }
@@ -103,17 +107,18 @@ public class StoryQueryService {
 
     public List<StoryCountry> countries() {
         return jdbcTemplate.query(STORY_COUNTRIES,
-                (rs, row) -> new StoryCountry(rs.getString(1), CountryNames.name(rs.getString(1))), visibleVersion);
+                (rs, row) -> new StoryCountry(rs.getString(1), CountryNames.name(rs.getString(1))), Timestamp.from(retention.cutoff()), visibleVersion);
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
-        validateCriteria(criteria);
+        criteria = validateCriteria(criteria);
         if (criteria.bounds() != null) throw new IllegalArgumentException("map positions do not accept bounds");
         List<Object> parameters = new ArrayList<>();
+        parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
         return jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
-                        + VISIBLE_STORY + filters + """
+                        + RetainedStorySql.MAP_FROM + filters + """
                          AND primary_location.latitude BETWEEN -90 AND 90
                          AND primary_location.longitude BETWEEN -180 AND 180
                          ORDER BY story.public_id
@@ -128,16 +133,12 @@ public class StoryQueryService {
         }
         List<UUID> uniqueIds = ids.stream().distinct().toList();
         List<Object> parameters = new ArrayList<>();
+        parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(visibleVersion);
         parameters.addAll(uniqueIds);
         String placeholders = String.join(",", java.util.Collections.nCopies(uniqueIds.size(), "?"));
-        return jdbcTemplate.query("""
-                SELECT story.public_id, story.representative_title, story.representative_main_image_url
-                FROM stories story
-                JOIN story_clustering_versions version
-                  ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
-                WHERE story.state <> 'SUPERSEDED' AND story.public_id IN (
-                """ + placeholders + ") ORDER BY story.public_id",
+        return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url "
+                + RetainedStorySql.MAP_FROM + " AND story.public_id IN (" + placeholders + ") ORDER BY story.public_id",
                 (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class),
                         rs.getString("representative_title"), rs.getString("representative_main_image_url")),
                 parameters.toArray());
@@ -146,7 +147,7 @@ public class StoryQueryService {
     public StoryPage stories(int offset, int limit, String sort, String direction,
                              StorySearchCriteria criteria) {
         validatePagination(offset, limit);
-        validateCriteria(criteria);
+        criteria = validateCriteria(criteria);
         String sortDirection = switch (direction) {
             case "asc" -> "ASC";
             case "desc" -> "DESC";
@@ -160,6 +161,7 @@ public class StoryQueryService {
             default -> throw new IllegalArgumentException("sort must be time, articleCount or priority");
         };
         List<Object> filterParameters = new ArrayList<>();
+        filterParameters.add(Timestamp.from(retention.cutoff()));
         filterParameters.add(visibleVersion);
         String filters = filterClause(criteria, filterParameters);
         List<Object> pageParameters = new ArrayList<>(filterParameters);
@@ -221,6 +223,7 @@ public class StoryQueryService {
                        WHERE filtered_member.story_id = story.id
                          AND filtered_member.clustering_version_id = story.clustering_version_id
                          AND filtered_member.current_marker = 1
+                         AND filtered_article.first_seen_at >= story.retention_cutoff
                          AND filtered_article.domain = ?)
                     """);
             parameters.add(criteria.domain().trim());
@@ -253,8 +256,17 @@ public class StoryQueryService {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    private void validateCriteria(StorySearchCriteria criteria) {
+    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria) {
         if (criteria == null) throw new IllegalArgumentException("search criteria must not be null");
+        Instant now = retention.now();
+        if (criteria.hours() != null) {
+            if (criteria.from() != null || criteria.to() != null || criteria.hours() < 1 || criteria.hours() > 168) {
+                throw new IllegalArgumentException("hours must be between 1 and 168 and cannot be combined with from/to");
+            }
+            criteria = new StorySearchCriteria(now.minus(Duration.ofHours(criteria.hours())), now,
+                    criteria.query(), criteria.domain(), criteria.country(), criteria.region(), criteria.bounds());
+        }
+        retention.requireRange(criteria.from(), criteria.to(), now);
         if (criteria.from() != null && criteria.to() != null && !criteria.from().isBefore(criteria.to())) {
             throw new IllegalArgumentException("from must be before to");
         }
@@ -264,6 +276,7 @@ public class StoryQueryService {
         validateLocationCode("country", criteria.country());
         validateLocationCode("region", criteria.region());
         validateBounds(criteria.bounds());
+        return criteria;
     }
 
     private void validateBounds(StorySearchCriteria.Bounds bounds) {
@@ -287,14 +300,14 @@ public class StoryQueryService {
     public Optional<StoryDetail> story(UUID id) {
         List<StorySummary> stories = jdbcTemplate.query(STORY_SELECT + """
                   AND story.public_id = ?
-                """, (resultSet, rowNum) -> summary(resultSet), visibleVersion, id);
+                """, (resultSet, rowNum) -> summary(resultSet), Timestamp.from(retention.cutoff()), visibleVersion, id);
         if (stories.isEmpty()) {
             return Optional.empty();
         }
         StorySummary story = stories.getFirst();
         StoryLocations locations = locations(List.of(id)).getOrDefault(id, StoryLocations.EMPTY);
         List<StoryMember> members = jdbcTemplate.query(MEMBER_SELECT, (resultSet, rowNum) -> new StoryMember(
-                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id);
+                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, Timestamp.from(retention.cutoff()));
         return Optional.of(new StoryDetail(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.primary(), locations.all(), story.representativeArticle(), members));
@@ -326,10 +339,17 @@ public class StoryQueryService {
                   ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
                 JOIN story_locations location ON location.story_id = story.id
                 WHERE story.state <> 'SUPERSEDED' AND story.public_id IN (%s)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM story_memberships expired_member
+                    JOIN articles expired_article ON expired_article.id = expired_member.article_id
+                    WHERE expired_member.story_id = story.id
+                      AND expired_member.clustering_version_id = story.clustering_version_id
+                      AND expired_member.current_marker = 1 AND expired_article.first_seen_at < ?)
                 ORDER BY story.public_id, location.rank
                 """.formatted(placeholders);
         List<Object> parameters = new ArrayList<>(List.of(visibleVersion));
         parameters.addAll(storyIds);
+        parameters.add(Timestamp.from(retention.cutoff()));
         Map<UUID, List<StoryLocation>> locations = new HashMap<>();
         jdbcTemplate.query(sql, resultSet -> {
             UUID storyId = resultSet.getObject("public_id", UUID.class);

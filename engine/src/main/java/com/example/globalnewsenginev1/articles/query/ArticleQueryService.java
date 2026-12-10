@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -29,8 +31,15 @@ public class ArticleQueryService {
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
+    private final RetentionWindow retention;
 
     public ArticleQueryService(JdbcTemplate jdbcTemplate) {
+        this(jdbcTemplate, new RetentionWindow());
+    }
+
+    @Autowired
+    public ArticleQueryService(JdbcTemplate jdbcTemplate, RetentionWindow retention) {
+        this.retention = retention;
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = new ObjectMapper();
     }
@@ -84,6 +93,8 @@ public class ArticleQueryService {
 
     private String whereClause(ArticleSearchCriteria criteria, List<Object> parameters) {
         List<String> predicates = new ArrayList<>();
+        predicates.add("first_seen_at >= ?");
+        parameters.add(Timestamp.from(retention.cutoff()));
         if (hasText(criteria.query())) {
             predicates.add("EXISTS (SELECT 1 FROM gdelt_gkg g WHERE g.article_id = articles.id "
                     + "AND g.page_title IS NOT NULL AND TRIM(g.page_title) <> '' "
@@ -123,6 +134,7 @@ public class ArticleQueryService {
         if (criteria == null) {
             throw new IllegalArgumentException("search criteria must not be null");
         }
+        retention.requireRange(criteria.firstSeenFrom(), criteria.firstSeenTo());
         if (!List.of("asc", "desc").contains(criteria.direction())) {
             throw new IllegalArgumentException("direction must be asc or desc");
         }
@@ -158,7 +170,7 @@ public class ArticleQueryService {
                         ORDER BY g.source_timestamp, g.id LIMIT 1) AS main_image_url,
                        created_at, updated_at
                 FROM articles
-                WHERE articles.id = ?
+                WHERE articles.id = ? AND first_seen_at >= ?
                 """, (resultSet, rowNum) -> new ArticleDetailRow(
                 resultSet.getLong("id"),
                 resultSet.getString("canonical_url"),
@@ -172,7 +184,7 @@ public class ArticleQueryService {
                 resultSet.getString("main_image_url"),
                 resultSet.getString("main_image_url") == null ? null : "GKG_SHARING_IMAGE",
                 instant(resultSet, "created_at"),
-                instant(resultSet, "updated_at")), articleId);
+                instant(resultSet, "updated_at")), articleId, Timestamp.from(retention.cutoff()));
         return articles.stream().findFirst().map(article -> new ArticleDetail(
                 article.id(), article.canonicalUrl(), article.domain(), article.firstSeenAt(),
                 article.title(), article.titleSource(),
@@ -186,18 +198,19 @@ public class ArticleQueryService {
         return jdbcTemplate.query("""
                 SELECT domain, COUNT(*) AS article_count
                 FROM articles
+                WHERE first_seen_at >= ?
                 GROUP BY domain
                 ORDER BY article_count DESC, domain ASC
                 LIMIT ?
                 """, (resultSet, rowNum) -> new NamedCount(
-                resultSet.getString("domain"), resultSet.getLong("article_count")), limit);
+                resultSet.getString("domain"), resultSet.getLong("article_count")), Timestamp.from(retention.cutoff()), limit);
     }
 
     public List<NamedCount> topThemes(int limit) {
         validateAggregateLimit(limit);
         Map<String, Long> counts = new LinkedHashMap<>();
-        jdbcTemplate.query("SELECT themes FROM gdelt_gkg", (RowCallbackHandler) resultSet ->
-                arrayValues(resultSet, "themes").forEach(theme -> counts.merge(theme, 1L, Long::sum)));
+        jdbcTemplate.query("SELECT g.themes FROM gdelt_gkg g JOIN articles a ON a.id=g.article_id WHERE a.first_seen_at >= ?", (RowCallbackHandler) resultSet ->
+                arrayValues(resultSet, "themes").forEach(theme -> counts.merge(theme, 1L, Long::sum)), Timestamp.from(retention.cutoff()));
         return counts.entrySet().stream()
                 .map(entry -> new NamedCount(entry.getKey(), entry.getValue()))
                 .sorted(Comparator.comparingLong(NamedCount::count).reversed()
