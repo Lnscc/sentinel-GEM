@@ -27,7 +27,7 @@ public class StatisticsController {
             if (parameters.size() != 1) throw new IllegalArgumentException("hours cannot be combined with from or to");
             int hours;
             try { hours = Integer.parseInt(parameters.get("hours")); }
-            catch (NumberFormatException exception) { throw new IllegalArgumentException("hours must be an integer between 1 and 744"); }
+            catch (NumberFormatException exception) { throw new IllegalArgumentException("hours must be an integer between 1 and 168"); }
             return execute(() -> service.recent(hours));
         }
         return execute(() -> service.report(parameters.get("from"), parameters.get("to")));

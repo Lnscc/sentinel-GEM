@@ -1,6 +1,7 @@
 package com.example.globalnewsenginev1.gdelt.raw;
 
 import com.sun.net.httpserver.HttpServer;
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.sql.Connection;
 import java.time.Instant;
+import java.time.Clock;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -60,12 +63,36 @@ class GdeltRawImporterTests {
         TransactionTemplate transactionTemplate =
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         URI baseUri = URI.create("http://localhost:" + server.getAddress().getPort() + "/gdeltv2");
-        importer = new GdeltRawImporter(jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri);
+        importer = new GdeltRawImporter(jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri,
+                new RetentionWindow(Clock.fixed(Instant.parse("2026-06-01T00:00:00Z"), ZoneOffset.UTC)));
     }
 
     @AfterEach
     void tearDown() {
         server.stop(0);
+    }
+
+    @Test
+    void failedRetrySelectionSkipsExpiredWindowsBeforeApplyingLimit() {
+        jdbcTemplate.update("""
+                INSERT INTO gdelt_import_files
+                    (dataset_type, source_file, source_url, source_timestamp, status, started_at)
+                VALUES ('EVENTS', 'expired.zip', 'http://example.org/expired', ?, 'FAILED', ?),
+                       ('EVENTS', 'recent.zip', 'http://example.org/recent', ?, 'FAILED', ?)
+                """, java.time.OffsetDateTime.parse("2026-05-01T00:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-05-01T00:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-05-31T12:00:00Z"),
+                java.time.OffsetDateTime.parse("2026-05-31T12:00:00Z"));
+        assertThat(importer.failedWindowTimestamps(1))
+                .containsExactly(Instant.parse("2026-05-31T12:00:00Z"));
+    }
+
+    @Test
+    void expiredSourceWindowIsNotDownloadedOrReintroduced() {
+        var result = importer.importWindow(Instant.parse("2026-05-24T23:59:59Z"));
+        assertThat(result).allMatch(row -> row.skipped() && row.rowCount() == 0);
+        assertThat(requestedPaths).isEmpty();
+        assertThat(countRows("gdelt_import_files")).isZero();
     }
 
     @Test

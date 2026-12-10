@@ -1,8 +1,6 @@
 export const periods = {
   "24h": "Letzte 24 Stunden",
   "7d": "Letzte 7 Tage",
-  "30d": "Letzte 30 Tage",
-  all: "Gesamter gespeicherter Bestand",
 } as const;
 
 type Period = keyof typeof periods;

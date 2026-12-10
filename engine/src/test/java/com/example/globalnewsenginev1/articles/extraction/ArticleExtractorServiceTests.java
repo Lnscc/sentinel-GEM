@@ -26,6 +26,9 @@ import java.time.ZoneOffset;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ArticleExtractorServiceTests {
+    private static final com.example.globalnewsenginev1.retention.RetentionWindow RETENTION =
+            new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                    java.time.Instant.parse("2026-07-06T00:00:00Z"), java.time.ZoneOffset.UTC));
 
     private JdbcTemplate jdbcTemplate;
     private ArticleExtractorService extractorService;
@@ -66,7 +69,16 @@ class ArticleExtractorServiceTests {
         extractorService = new ArticleExtractorService(
                 jdbcTemplate,
                 transactionTemplate,
-                new ArticleUrlNormalizer());
+                new ArticleUrlNormalizer(), RETENTION);
+    }
+
+    @Test
+    void expiredSourceRowDoesNotCreateAnArticle() {
+        Instant expired = RETENTION.cutoff().minusSeconds(1);
+        long raw = insertRawEvent(expired);
+        insertEvent(raw, expired, "https://example.org/expired", 0.0);
+        assertThat(extractorService.extractArticles(1).signalsCreated()).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM articles", Integer.class)).isZero();
     }
 
     @Test

@@ -23,6 +23,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GdeltProcessingErrorPostgresIT {
+    private static final com.example.globalnewsenginev1.retention.RetentionWindow RETENTION =
+            new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                    java.time.Instant.parse("2026-07-06T00:00:00Z"), java.time.ZoneOffset.UTC));
 
     private DataSource adminDataSource;
     private String schemaName;
@@ -49,9 +52,9 @@ class GdeltProcessingErrorPostgresIT {
         jdbcTemplate = new JdbcTemplate(dataSource);
         TransactionTemplate transactionTemplate =
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-        transformer = new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate);
+        transformer = new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO, RETENTION);
         articleExtractor = new ArticleExtractorService(
-                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer());
+                jdbcTemplate, transactionTemplate, new ArticleUrlNormalizer(), RETENTION);
     }
 
     @AfterEach

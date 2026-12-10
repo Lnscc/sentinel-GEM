@@ -9,16 +9,23 @@ Die Seite verwendet `GET /api/statistics`; der Monitor-Proxy leitet dies an
 
 `GET /statistics?from=2026-11-17T00:00:00Z&to=2026-11-18T00:00:00Z`
 
-Alternativ: `GET /statistics?hours=24`, mit ganzzahligem `hours` von 1 bis 744,
+Alternativ: `GET /statistics?hours=24`, mit ganzzahligem `hours` von 1 bis 168,
 ausschließlich ohne `from` oder `to`. Beide Grenzen werden dann aus der
 Serverzeit berechnet; der Monitor nutzt diese Variante, damit die Rechneruhr
 des Browsers keinen Einfluss auf den Zeitraum hat.
 
 `from` und `to` sind optionale ISO-8601-Zeitpunkte mit Zeitzone. Ohne `to`
 gilt die aktuelle Serverzeit, ohne `from` gelten die letzten 24 Stunden vor
-`to`. Der Zeitraum ist halboffen `[from, to)`, höchstens 31 Tage lang und darf
+`to`. Der Zeitraum ist halboffen `[from, to)`, auf die letzten sieben Tage (168 Stunden) begrenzt und darf
 nicht in der Zukunft oder vor 1970 liegen. Andere Parameter und ungültige Grenzen ergeben
 HTTP 400 mit `{ "code": "invalid_request", "message": "…" }`.
+
+Alle Antworten nennen das serverseitige Verfuegbarkeitsfenster in
+`X-Data-Available-From`, `X-Data-Available-To` und `X-Data-Retention-Hours: 168`.
+Explizite Intervalle vor dieser Grenze (auch teilweise) liefern HTTP 400;
+aeltere Historie ist nicht mehr Bestandteil des Produkts. Verarbeitete Artikelzahlen
+schneiden archivierte Snapshot-ID-Mengen mit den noch verfuegbaren Artikeln nach
+`first_seen_at`; bereits abgelaufene IDs zaehlen nicht erneut mit.
 
 HTTP 200 liefert:
 
@@ -34,9 +41,11 @@ HTTP 200 liefert:
 - `recentRuns`: jüngste Import- und Story-Läufe im Bezugszeitraum mit
   `kind`, `status`, `startedAt` und optionalem `completedAt`.
 
-`scope` unterscheidet `INVENTORY` (aktueller Bestand unabhängig vom
-gewählten Zeitraum), `PERIOD` (gespeicherte Werte mit den angegebenen
-Zeitgrenzen) und `RUNTIME` (Zähler dieser Engine-Instanz seit Beginn der
+`scope` unterscheidet `INVENTORY` (aktuell persistierter Bestand unabhaengig vom
+gewaehlten Zeitraum; bis zur Bereinigung kann er bereits abgelaufene Datensaetze
+oder Ortsbelege enthalten), `PERIOD` (aus den noch vorhandenen Daten berechnete
+Werte mit den angegebenen Zeitgrenzen, keine dauerhaft gespeicherte
+Aktivitaetshistorie) und `RUNTIME` (Zaehler dieser Engine-Instanz seit Beginn der
 Erfassung). Bedeutung und maßgebliche Zeitspalte stehen in `definition`.
 Einheiten werden mitgeliefert. `value: null` bedeutet fehlende Messwerte,
 niemals Nullverbrauch; `unavailableReason` erklärt den Grund.
@@ -64,14 +73,24 @@ historische und Shadow-Versionen werden nicht zusammengezählt. Import- und
 Artikelbestand sowie Provider-Laufzeitzähler gelten systemweit. Quellen
 bezeichnet unterschiedliche Artikel-Domains, keine redaktionell bereinigten
 Medienorganisationen. Story-Größen beziehen sich auf aktuelle Mitgliedschaften.
-Für die Anzahl verarbeiteter Artikel werden die exakten Artikelmengen der passenden
-Snapshots vereinigt. Überlappende Snapshots zählen denselben Artikel nur einmal.
+Fuer `processedArticles` werden die exakten Artikelmengen der passenden erfolgreichen
+Snapshots vereinigt und anschliessend mit den noch vorhandenen Artikeln geschnitten,
+deren `first_seen_at` im aktuellen Sieben-Tage-Fenster liegt. Ueberlappende Snapshots
+zaehlen denselben verfuegbaren Artikel nur einmal. Bereits abgelaufene oder geloeschte
+Artikel zaehlen auch dann nicht mit, wenn ihre ID noch in einer Snapshot-Menge steht.
+`processingThroughput` teilt genau diese eingeschraenkte Anzahl durch die Stunden des
+gewaehlten Zeitraums; es ist keine unveraenderliche historische Aktivitaetsrate.
 
 Importdateien speichern den letzten Versuch; erneute Versuche überschreiben
 dessen Status und Zeitstempel. Die Übersicht ist kein vollständiges
 Importversuchsarchiv. Verarbeitete Artikel im Zeitraum sind unterschiedliche
-Artikel aus Snapshots erfolgreicher Clustering-Läufe mit Abschluss im Zeitraum,
-keine Aussage über deren erstmalige Verarbeitung. Laufzeiten werden aus
+noch verfuegbare Artikel aus Snapshots erfolgreicher Clustering-Laeufe mit Abschluss
+im Zeitraum, keine Aussage ueber deren erstmalige Verarbeitung. `incomingArticles`
+zaehlt noch vorhandene Artikel nach `created_at` im Abfragezeitraum und zusaetzlich
+nur bei `first_seen_at` innerhalb des aktuellen Sieben-Tage-Fensters. Derselbe
+zulaessige Zeitraum kann nach weiterer Bereinigung andere Werte liefern; ein
+dauerhaftes Aktivitaetsarchiv wird nicht zugesichert. Intervalle vor dem aktuellen
+Verfuegbarkeitsfenster, auch teilweise ueberlappende, werden mit HTTP 400 abgelehnt. Laufzeiten werden aus
 gespeicherten Start- und Abschlusszeitpunkten beziehungsweise vorhandenen
 Provider-Latenzmessungen berechnet.
 

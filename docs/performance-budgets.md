@@ -2,8 +2,11 @@
 
 `StoryApiPerformanceBudgetIT` measures the read paths used by the Lagebild against a deterministic
 PostgreSQL fixture with 2,000 stories, three current articles per story, 40 domains and distributed
-country and region codes. The fixture is recreated for every run. Its list-plan assertion also
-verifies that the page query contains no `story_memberships`, `gdelt_gkg` or correlated subplan.
+country and region codes. The fixture is recreated for every run. Its list-plan assertion uses
+the actual retention-aware page query: clean stories must execute no `story_article_inputs` or
+`gdelt_gkg` payload reads. Membership checks validate the retained representative; exact member
+aggregation and representative fallback remain conditional on expired or invalid stored data.
+The latency and response-size limits below remain unchanged.
 
 Run the benchmark with PostgreSQL from `compose.yaml` available:
 

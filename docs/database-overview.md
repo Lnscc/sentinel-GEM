@@ -220,7 +220,10 @@ Ohne API-Schluessel bleiben verwendbare Embedding-Artefakte `PENDING`. Snapshot 
 verarbeiten periodisch nur die `ACTIVE`-Version; `SHADOW` wird ausschliesslich in einer expliziten
 Release-Evaluation verarbeitet und `RETIRED` nicht weiterverarbeitet. Nur die mit `stories.visible-version` konfigurierte Version ist ueber
 `GET /stories` und `GET /stories/{id}` sichtbar. Erfolgreich verarbeitete Payloads duerfen nach
-Ablauf der Retention verschwinden; Fachzeilen und Fehlerhistorie bleiben erhalten.
+Ablauf der Retention verschwinden. Der Produktbestand ist auf ein rollierendes
+Sieben-Tage-Fenster begrenzt; die konsistente Gesamtbereinigung erfasst auch
+Fachzeilen, Fehlerhistorie und nicht mehr benoetigte Story-/Embedding-Daten.
+Der neue Gesamtbereinigungsjob wird separat und erst nach isolierter Abnahme aktiviert.
 
 Quellen: [SQL-Migrationen](../engine/src/main/resources/db/migration),
 [Java-Migrationen](../engine/src/main/java/db/migration),

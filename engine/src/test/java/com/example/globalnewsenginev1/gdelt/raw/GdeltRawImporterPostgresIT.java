@@ -66,7 +66,9 @@ class GdeltRawImporterPostgresIT {
         TransactionTemplate transactionTemplate =
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource));
         URI baseUri = URI.create("http://localhost:" + server.getAddress().getPort() + "/gdeltv2");
-        importer = new GdeltRawImporter(jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri);
+        importer = new GdeltRawImporter(jdbcTemplate, transactionTemplate, HttpClient.newHttpClient(), baseUri,
+                new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                        Instant.parse("2026-06-06T00:00:00Z"), java.time.ZoneOffset.UTC)));
     }
 
     @AfterEach

@@ -16,6 +16,10 @@ final class ProcessedArticleCounter {
     private ProcessedArticleCounter() {}
 
     static double count(JdbcTemplate jdbc, long version, Timestamp from, Timestamp to) {
+        return count(jdbc, version, from, to, Timestamp.from(java.time.Instant.EPOCH));
+    }
+
+    static double count(JdbcTemplate jdbc, long version, Timestamp from, Timestamp to, Timestamp cutoff) {
         var articles = new Roaring64NavigableMap(false);
         var snapshotsInPeriod = jdbc.queryForList("""
                 SELECT DISTINCT run.snapshot_id FROM story_processing_runs run
@@ -23,7 +27,7 @@ final class ProcessedArticleCounter {
                   AND run.completed_at >= ? AND run.completed_at < ?
                 """, Long.class, version, from, to);
         List<Long> legacy = new ArrayList<>();
-        // Bound JDBC's buffered bytea rows even for arbitrary 31-day periods.
+        // Bound JDBC's buffered bytea rows even for seven-day periods.
         for (int start = 0; start < snapshotsInPeriod.size(); start += 32) {
             StatisticsQueryBudget.checkCurrent();
             var batch = snapshotsInPeriod.subList(start, Math.min(start + 32, snapshotsInPeriod.size()));
@@ -84,6 +88,13 @@ final class ProcessedArticleCounter {
                         }
                     }, snapshot);
         }
+        StatisticsQueryBudget.checkCurrent();
+        var retained = new Roaring64NavigableMap(false);
+        jdbc.query("SELECT id FROM articles WHERE first_seen_at >= ?", (RowCallbackHandler) row -> {
+            StatisticsQueryBudget.checkCurrent();
+            retained.addLong(row.getLong(1));
+        }, cutoff);
+        articles.and(retained);
         StatisticsQueryBudget.checkCurrent();
         return articles.getLongCardinality();
     }

@@ -71,6 +71,7 @@ class SnapshotArticleSetScalePostgresIT {
         try (var connection = source.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new FileSystemResource(fixture));
         }
+        jdbc.execute("ALTER TABLE articles ADD COLUMN first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT TIMESTAMP WITH TIME ZONE '2026-11-27 12:00:00+00'");
         jdbc.execute("""
                 CREATE TABLE story_snapshot_article_set_chunks (
                     snapshot_id BIGINT NOT NULL REFERENCES story_snapshot_article_sets(snapshot_id),
@@ -147,7 +148,7 @@ class SnapshotArticleSetScalePostgresIT {
     }
 
     @Test
-    void complete24HourAnd31DayReportsStayExactWithLegacyTablesLockedAndConcurrentWrites() throws Exception {
+    void complete24HourAndSevenDayReportsStayExactWithLegacyTablesLockedAndConcurrentWrites() throws Exception {
         var stop = new AtomicBoolean();
         try (var blocker = source.getConnection(); var executor = Executors.newSingleThreadExecutor()) {
             blocker.setAutoCommit(false);
@@ -161,7 +162,7 @@ class SnapshotArticleSetScalePostgresIT {
             });
             try {
                 assertReport(24, 500000);
-                assertReport(744, 500001); // Legacy archived article 900000 is still counted exactly.
+                assertReport(168, 500000); // Expired/missing article IDs in old archives are excluded.
                 assertReport(24, 500000);
             } finally {
                 stop.set(true);

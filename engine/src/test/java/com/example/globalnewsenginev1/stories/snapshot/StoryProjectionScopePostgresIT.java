@@ -67,7 +67,7 @@ class StoryProjectionScopePostgresIT {
             var failingPublisher = new StoryPublisher(jdbc, repository, manager, new SimpleMeterRegistry(),
                     new StoryLocationMaterializer(jdbc) {
                         @Override
-                        void refresh(long versionId, Set<UUID> storyIds) {
+                        public void refresh(long versionId, Set<UUID> storyIds) {
                             super.refresh(versionId, storyIds);
                             assertThat(storyIds).hasSize(AFFECTED);
                             throw new IllegalStateException("Injected projection failure");

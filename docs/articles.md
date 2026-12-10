@@ -4,7 +4,7 @@
 
 Die Artikel-Schicht ist der erste Schritt vom GDELT-Import zum produktnahen Modell.
 Aus `gdelt_events`, `gdelt_mentions` und `gdelt_gkg` werden deduplizierte Artikel abgeleitet.
-Alle drei Quellen sind dauerhafte Fachzeilen mit derselben stabilen ID wie ihre jeweilige Payload.
+Alle drei Quellen sind persistierte Fachzeilen mit derselben stabilen ID wie ihre jeweilige Payload.
 
 Ein Artikel ist in dieser Phase primaer eine kanonische URL mit Metadaten und Signalen aus GDELT.
 Fulltext-Crawling, Embeddings, LLM-Zusammenfassungen und Story-Clustering kommen spaeter.
@@ -100,7 +100,7 @@ Artikel ueberfuehrt werden, zum Beispiel wegen einer leeren oder ungueltigen URL
 Auch hier verhindert ein Unique Key auf `(signal_type, source_id)` doppelte Fehlerzeilen bei
 erneuten Job-Laeufen.
 
-Parsing- und Normalisierungsfehler vor der Article-Extraktion werden getrennt und dauerhaft in
+Parsing- und Normalisierungsfehler vor der Article-Extraktion werden getrennt in
 `gdelt_processing_errors` geführt. Jeder fehlgeschlagene Versuch besitzt eine eigene Zeile; ein
 späterer Erfolg markiert offene Versuche über `resolved_at`, ohne die Historie zu löschen. Die
 Health-Ausgabe zählt unter `extractionErrors` weiterhin Article-Extraction-Fehler und zusätzlich
@@ -240,3 +240,29 @@ Weitere geplante Arbeiten werden im Linear-Team `Sentinel GEM` gepflegt.
 4. Article-Extractor-Service mit idempotenten Upserts bauen
 5. Service-Tests fuer Artikel, Signale und Extraction-Errors ergaenzen
 ```
+
+
+## Sieben-Tage-Verfuegbarkeit
+
+Artikel werden anhand ihres festen `first_seen_at` fuer 168 Stunden angeboten;
+spaetere Updates erneuern diese Frist nicht. Listen, Detailzugriff und Aggregate
+blenden abgelaufene Artikel bereits vor der physischen Bereinigung aus. Ein
+abgelaufener Detaildatensatz liefert wie ein unbekannter Artikel HTTP 404.
+Explizite Artikel-/Story-Zeitgrenzen ausserhalb des Fensters liefern HTTP 400.
+`X-Data-Available-From`, `X-Data-Available-To` und
+`X-Data-Retention-Hours: 168` nennen die serverseitigen Grenzen jeder Antwort.
+
+Story-Listen und Karten akzeptieren alternativ `hours=1..168` ohne `from/to`;
+die Grenzen werden aus der Serverzeit berechnet. Gemischte Stories zeigen nur
+verbleibende Mitglieder; ist der Vertreter abgelaufen, wird ein verfuegbarer
+Vertreter verwendet. Die Explorer-Zeitraeume sind `24h` und `7d`; `30d` und
+`all` werden mit HTTP 400 abgelehnt. Die Oberflaeche bietet nur verfuegbare Zeitraeume.
+
+
+Solange eine gemischte Story noch abgelaufene aktuelle Mitglieder besitzt, werden
+zwischengespeicherte Ortsbelege nicht als aktuelle Evidenz angeboten: Die Story
+bleibt mit ihren verbleibenden Mitgliedern sichtbar, ist jedoch voruebergehend
+ohne Ort und erscheint nicht auf der Karte oder in Laenderfiltern. Erst die
+Bereinigung berechnet Ortsbelege aus den verbleibenden Mitgliedern neu. Dieser
+Wartungszwischenstand verhindert, dass Koordinaten oder Konfidenzen allein aus
+abgelaufenen Artikeln weiter angezeigt werden.

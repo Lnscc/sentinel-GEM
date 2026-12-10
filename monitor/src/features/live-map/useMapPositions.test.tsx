@@ -21,7 +21,8 @@ describe("vollständige Kartenpositionen", () => {
     expect(url.pathname).toBe("/api/stories/map-positions");
     expect(url.searchParams.get("q")).toBe("Berlin");
     expect(url.searchParams.get("country")).toBe("GM");
-    expect(url.searchParams.get("from")).toBeTruthy();
+    expect(url.searchParams.get("hours")).toBe("6");
+    expect(url.searchParams.has("from")).toBe(false);
     expect(url.searchParams.has("bounds")).toBe(false);
     expect(url.searchParams.has("limit")).toBe(false);
     rerender({ refreshKey: 0 });

@@ -53,8 +53,8 @@
       ] } }],
       "item": [
         { "name": "Stories, server default period", "request": { "method": "GET", "url": "{{baseUrl}}/explore/stories" } },
-        { "name": "Articles, stored corpus", "request": { "method": "GET", "url": "{{baseUrl}}/explore/articles?period=all" } },
-        { "name": "Stories, beyond the last page", "request": { "method": "GET", "url": "{{baseUrl}}/explore/stories?period=all&page=100000000" } },
+        { "name": "Articles, stored corpus", "request": { "method": "GET", "url": "{{baseUrl}}/explore/articles?period=7d" } },
+        { "name": "Stories, beyond the last page", "request": { "method": "GET", "url": "{{baseUrl}}/explore/stories?period=7d&page=100000000" } },
         { "name": "Articles, combined filters and literal characters", "request": { "method": "GET", "url": "{{baseUrl}}/explore/articles?q=%25_%5C&country=US&domain=example.com&period=7d" } }
       ]
     },
@@ -96,6 +96,50 @@
         { "name": "Noninteger page", "request": { "method": "GET", "url": "{{baseUrl}}/explore/stories?page=1.5" } },
         { "name": "Unknown country view", "request": { "method": "GET", "url": "{{baseUrl}}/explore/countries?view=map" } }
       ]
+    },
+    {
+      "name": "Thirty-day history is unavailable",
+      "request": { "method": "GET", "url": "{{baseUrl}}/explore/articles?period=30d" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Expected status', () => pm.response.to.have.status(400));",
+        "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+      ] } }]
+    },
+    {
+      "name": "Unbounded history is unavailable",
+      "request": { "method": "GET", "url": "{{baseUrl}}/explore/stories?period=all" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "pm.test('Expected status', () => pm.response.to.have.status(400));",
+        "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+      ] } }]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const retainedTo = Date.now() - 1000;",
+          "pm.variables.set('retainedTo', new Date(retainedTo).toISOString());",
+          "pm.variables.set('retainedFrom', new Date(retainedTo - 86400000).toISOString());"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Seven-day availability is explicit', () => {",
+          "  pm.expect(pm.response.headers.get('X-Data-Retention-Hours')).to.eql('168');",
+          "  const from = Date.parse(pm.response.headers.get('X-Data-Available-From'));",
+          "  const to = Date.parse(pm.response.headers.get('X-Data-Available-To'));",
+          "  pm.expect(Number.isFinite(from) && Number.isFinite(to)).to.eql(true);",
+          "  pm.expect(to - from).to.eql(168 * 3600000);",
+          "});"
+        ]
+      }
     }
   ]
 }

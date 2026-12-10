@@ -1,5 +1,6 @@
 package com.example.globalnewsenginev1.stories.query;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,6 +21,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class StoryQueryServicePostgresIT {
+
+    private static final Clock QUERY_CLOCK = Clock.fixed(Instant.parse("2026-09-02T12:00:00Z"), ZoneOffset.UTC);
 
     private DataSource adminDataSource;
     private JdbcTemplate jdbc;
@@ -62,7 +65,13 @@ class StoryQueryServicePostgresIT {
                 """);
         jdbc.execute("""
                 CREATE TABLE story_memberships (story_id UUID, clustering_version_id BIGINT,
-                    article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT)
+                    article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT,
+                    article_ref TEXT, article_input_fingerprint TEXT)
+                """);
+        jdbc.execute("""
+                CREATE TABLE story_article_inputs(clustering_version_id BIGINT,article_ref TEXT,
+                    article_input_fingerprint TEXT,effective_at TIMESTAMPTZ,title_input_hash TEXT,normalized_title TEXT,
+                    PRIMARY KEY(clustering_version_id,article_ref,article_input_fingerprint))
                 """);
         jdbc.execute("""
                 CREATE TABLE story_locations (story_id UUID, rank INTEGER, name TEXT,
@@ -109,8 +118,8 @@ class StoryQueryServicePostgresIT {
                 UUID.randomUUID(), UUID.randomUUID(), time("2026-09-03T10:00:00Z"), time("2026-09-03T10:00:00Z"));
         UUID internal = jdbc.queryForObject(
                 "SELECT id FROM stories WHERE clustering_version_id = 2 AND public_id = ?", UUID.class, reused);
-        jdbc.update("INSERT INTO story_memberships VALUES (?, 2, 1, NULL, 'OLD')", internal);
-        jdbc.update("INSERT INTO story_memberships VALUES (?, 2, 2, 1, 'MATCHED_COMPONENT')", internal);
+        jdbc.update("INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 2, 1, NULL, 'OLD')", internal);
+        jdbc.update("INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 2, 2, 1, 'MATCHED_COMPONENT')", internal);
         jdbc.update("""
                 UPDATE stories story
                 SET representative_article_id = article.id,
@@ -122,7 +131,8 @@ class StoryQueryServicePostgresIT {
                 WHERE article.url_hash = story.representative_article_ref
                 """, internal);
 
-        StoryQueryService service = new StoryQueryService(jdbc, "visible-version");
+        completeMembershipInputs();
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
 
         assertThat(service.stories(0, 20, "time", "desc").stories())
                 .extracting(StorySummary::id).containsExactly(reused);
@@ -153,8 +163,18 @@ class StoryQueryServicePostgresIT {
                   1, 1, 1000 - number
                 FROM generate_series(1, 121) AS number
                 """);
+        jdbc.execute("""
+                INSERT INTO articles
+                SELECT representative_article_id,representative_canonical_url,representative_article_ref,
+                       representative_domain,representative_first_seen_at FROM stories
+                """);
+        jdbc.execute("""
+                INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason)
+                SELECT id,clustering_version_id,representative_article_id,1,'CURRENT' FROM stories
+                """);
         UUID expected = UUID.fromString("20000000-0000-0000-0000-000000000121");
-        StoryQueryService service = new StoryQueryService(jdbc, "visible-version");
+        completeMembershipInputs();
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
 
         assertThat(service.stories(100, 21, "priority", "desc").stories())
                 .extracting(StorySummary::id).endsWith(expected);
@@ -189,10 +209,23 @@ class StoryQueryServicePostgresIT {
         UUID publicId = UUID.fromString("20000000-0000-0000-0000-000000000121");
         jdbc.update("INSERT INTO articles VALUES (1, 'https://source.org/a', 'one', 'source.org', ?)",
                 time("2026-09-01T10:00:00Z"));
-        jdbc.update("INSERT INTO story_memberships VALUES (?, 1, 1, 1, 'CURRENT')", internal);
+        jdbc.update("INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 1, 1, 1, 'CURRENT')", internal);
         jdbc.update("INSERT INTO story_locations (story_id, rank, name, country_code) VALUES (?, 1, 'Berlin', 'GM')",
                 internal);
 
+        jdbc.execute("""
+                INSERT INTO articles
+                SELECT 1000+number,'https://unrelated.example/' || number,'fixture-' || number,'unrelated.example',
+                       TIMESTAMPTZ '2026-09-01T10:00:00Z'
+                FROM generate_series(1,124) number
+                """);
+        jdbc.update("""
+                INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason)
+                SELECT story.id,story.clustering_version_id,article.id,1,'CURRENT'
+                FROM stories story JOIN articles article
+                  ON article.url_hash='fixture-' || RIGHT(story.id::text,12)::bigint
+                WHERE story.id<>?
+                """,internal);
         ExploreQueryService service = explorer();
         var defaultPage = service.stories("24h", null, null, null, 1);
         assertThat(defaultPage.total()).isEqualTo(121);
@@ -204,7 +237,7 @@ class StoryQueryServicePostgresIT {
         assertThat(thirdPage.items().getLast().id()).isEqualTo(publicId);
         assertThat(service.stories("24h", null, null, null, 4).total()).isEqualTo(121);
         assertThat(service.stories("24h", null, null, null, 4).items()).isEmpty();
-        assertThat(service.stories("all", null, null, null, 1).total()).isEqualTo(122);
+        assertThat(service.stories("7d", null, null, null, 1).total()).isEqualTo(122);
         assertThat(service.stories("24h", "  PERCENT %_  ", "GM", "source.org", 1).items())
                 .extracting(ExploreQueryService.StoryResult::id).containsExactly(publicId);
         assertThat(service.stories("24h", "İSTANBUL", null, null, 1).items())
@@ -221,7 +254,7 @@ class StoryQueryServicePostgresIT {
                   (1, 'https://unassigned.org/first', 'unassigned.org', ?),
                   (2, 'https://source.org/second', 'source.org', ?),
                   (3, 'https://source.org/old', 'source.org', ?)
-                """, time("2026-09-02T10:00:00Z"), time("2026-09-02T10:00:00Z"), time("2026-08-01T10:00:00Z"));
+                """, time("2026-09-02T10:00:00Z"), time("2026-09-02T10:00:00Z"), time("2026-08-30T10:00:00Z"));
         jdbc.update("""
                 INSERT INTO gdelt_gkg (id, article_id, source_timestamp, page_title, locations) VALUES
                 (1, 2, ?, 'Article %_ title', '[{"name":"Berlin","countryCode":"GM"},
@@ -229,7 +262,7 @@ class StoryQueryServicePostgresIT {
                                                  {"name":"Berlin","countryCode":"GM"}]'::jsonb),
                 (2, 3, ?, null, '[{"name":"Paris","countryCode":"FR"}]'::jsonb),
                 (3, null, ?, null, '[{"name":"London","countryCode":"UK"}]'::jsonb)
-                """, time("2026-09-02T10:00:00Z"), time("2026-08-01T10:00:00Z"), time("2026-09-02T10:00:00Z"));
+                """, time("2026-09-02T10:00:00Z"), time("2026-08-30T10:00:00Z"), time("2026-09-02T10:00:00Z"));
         UUID internal = new UUID(1, 1);
         UUID publicId = new UUID(2, 2);
         UUID oldStory = new UUID(3, 3);
@@ -238,7 +271,7 @@ class StoryQueryServicePostgresIT {
                 VALUES (?, ?, 1, 'ACTIVE'), (?, ?, 2, 'ACTIVE')
                 """, internal, publicId, oldStory, new UUID(4, 4));
         jdbc.update("""
-                INSERT INTO story_memberships VALUES (?, 2, 1, 1, 'OLD'), (?, 1, 1, NULL, 'PAST'),
+                INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 2, 1, 1, 'OLD'), (?, 1, 1, NULL, 'PAST'),
                     (?, 1, 2, 1, 'CURRENT')
                 """, oldStory, internal, internal);
 
@@ -249,14 +282,14 @@ class StoryQueryServicePostgresIT {
         assertThat(page.items().getFirst().title()).isNull();
         assertThat(page.items().getFirst().mentionedCountries()).isEmpty();
         assertThat(page.items().getLast().storyId()).isEqualTo(publicId);
-        assertThat(page.availableFrom()).isEqualTo(Instant.parse("2026-08-01T10:00:00Z"));
+        assertThat(page.availableFrom()).isEqualTo(Instant.parse("2026-08-30T10:00:00Z"));
         assertThat(service.articles("24h", "  AMSTERDAM  ", "GM", "source.org", 1).items())
                 .extracting(ExploreQueryService.ArticleResult::id).containsExactly(2L);
         assertThat(service.articles("24h", "%_", null, null, 1).items().getFirst().mentionedCountries())
                 .extracting(StoryCountry::code).containsExactly("GM", "NL");
         assertThat(service.articles("24h", "unassigned.org/FIRST", null, null, 1).items())
                 .extracting(ExploreQueryService.ArticleResult::id).containsExactly(1L);
-        assertThat(service.articles("all", null, "FR", null, 1).items())
+        assertThat(service.articles("7d", null, "FR", null, 1).items())
                 .extracting(ExploreQueryService.ArticleResult::id).containsExactly(3L);
         assertThat(service.countries("articles")).extracting(StoryCountry::code).containsExactly("FR", "GM", "NL");
     }
@@ -274,29 +307,55 @@ class StoryQueryServicePostgresIT {
                 INSERT INTO stories (id, public_id, clustering_version_id, state, effective_from, effective_to)
                 VALUES (?, ?, 1, 'ACTIVE', ?, ?)
                 """, internal, publicId, time("2026-09-02T10:00:00Z"), time("2026-09-02T11:00:00Z"));
-        jdbc.update("INSERT INTO story_memberships VALUES (?, 1, 1, 1, 'CURRENT')", internal);
+        jdbc.update("INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 1, 1, 1, 'CURRENT')", internal);
         jdbc.update("INSERT INTO story_locations (story_id, rank, name, country_code) VALUES (?, 1, 'Berlin', 'GM')",
                 internal);
+        completeMembershipInputs();
         ExploreQueryService service = new ExploreQueryService(jdbc,
                 "UNKNOWN".equals(status) ? "missing-version" : "visible-version",
-                Clock.fixed(Instant.parse("2026-09-02T12:00:00Z"), ZoneOffset.UTC));
+                QUERY_CLOCK);
 
         boolean active = "ACTIVE".equals(status);
-        var stories = service.stories("all", null, null, null, 1);
+        var stories = service.stories("7d", null, null, null, 1);
         assertThat(stories.total()).isEqualTo(active ? 1 : 0);
         assertThat(stories.items()).hasSize(active ? 1 : 0);
         assertThat(stories.availableFrom()).isEqualTo(active ? Instant.parse("2026-09-02T10:00:00Z") : null);
         assertThat(stories.availableTo()).isEqualTo(active ? Instant.parse("2026-09-02T11:00:00Z") : null);
         assertThat(service.countries("stories")).hasSize(active ? 1 : 0);
-        var articles = service.articles("all", null, null, null, 1);
+        var articles = service.articles("7d", null, null, null, 1);
         assertThat(articles.total()).isOne();
         assertThat(articles.items()).singleElement().satisfies(article ->
                 assertThat(article.storyId()).isEqualTo(active ? publicId : null));
     }
 
+    private void completeMembershipInputs() {
+        jdbc.execute("""
+                UPDATE story_memberships member
+                SET article_ref=COALESCE(article.url_hash,'fixture-article-' || article.id),
+                    article_input_fingerprint=COALESCE(article.url_hash,'fixture-article-' || article.id)
+                FROM articles article WHERE article.id=member.article_id
+                """);
+        jdbc.execute("""
+                INSERT INTO story_article_inputs
+                SELECT DISTINCT member.clustering_version_id,member.article_ref,member.article_input_fingerprint,
+                       article.first_seen_at,member.article_ref,NULL
+                FROM story_memberships member JOIN articles article ON article.id=member.article_id
+                ON CONFLICT DO NOTHING
+                """);
+        jdbc.execute("""
+                UPDATE stories story SET representative_article_ref=article.url_hash,
+                    representative_article_id=article.id,representative_canonical_url=article.canonical_url,
+                    representative_domain=article.domain,representative_first_seen_at=article.first_seen_at
+                FROM story_memberships member JOIN articles article ON article.id=member.article_id
+                WHERE member.story_id=story.id AND member.clustering_version_id=story.clustering_version_id
+                  AND member.current_marker=1 AND story.representative_article_id IS NULL
+                """);
+    }
+
     private ExploreQueryService explorer() {
+        completeMembershipInputs();
         return new ExploreQueryService(jdbc, "visible-version",
-                Clock.fixed(Instant.parse("2026-09-02T12:00:00Z"), ZoneOffset.UTC));
+                QUERY_CLOCK);
     }
 
     private OffsetDateTime time(String value) {

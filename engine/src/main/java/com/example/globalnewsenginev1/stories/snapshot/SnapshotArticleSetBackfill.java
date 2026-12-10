@@ -59,6 +59,7 @@ class SnapshotArticleSetBackfill {
         var snapshots = jdbc.queryForList("""
                 SELECT snapshot.id FROM story_snapshots snapshot
                 WHERE snapshot.clustering_version_id = ?
+                  AND snapshot.created_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
                   AND EXISTS (SELECT 1 FROM story_processing_runs run
                               WHERE run.snapshot_id = snapshot.id AND run.status = 'SUCCEEDED')
                   AND NOT EXISTS (SELECT 1 FROM story_snapshot_article_sets prepared

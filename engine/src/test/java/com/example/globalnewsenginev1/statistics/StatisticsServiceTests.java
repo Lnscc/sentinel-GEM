@@ -28,7 +28,7 @@ class StatisticsServiceTests {
         JdbcDataSource source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:statistics-" + System.nanoTime() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         jdbc = new JdbcTemplate(source);
-        jdbc.execute("CREATE TABLE articles(id BIGINT, domain TEXT, created_at TIMESTAMP WITH TIME ZONE)");
+        jdbc.execute("CREATE TABLE articles(id BIGINT, domain TEXT, created_at TIMESTAMP WITH TIME ZONE, first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT TIMESTAMP WITH TIME ZONE '2026-11-18 00:00:00+00')");
         for (String dataset : new String[]{"event", "mention", "gkg"}) {
             jdbc.execute("CREATE TABLE gdelt_" + dataset + "_payloads(id BIGINT PRIMARY KEY)");
         }
@@ -63,7 +63,7 @@ class StatisticsServiceTests {
     @ValueSource(booleans = {false, true})
     void inventoryMatchesTheRealHealthViewWithEmptyAndMixedData(boolean populated) {
         if (populated) {
-            jdbc.update("INSERT INTO articles VALUES (1, 'one.test', ?), (2, 'one.test', ?), (3, 'two.test', ?), (4, NULL, ?)",
+            jdbc.update("INSERT INTO articles(id,domain,created_at) VALUES (1, 'one.test', ?), (2, 'one.test', ?), (3, 'two.test', ?), (4, NULL, ?)",
                     NOW, NOW, NOW, NOW);
             // Matches, ID gaps, and retained domain rows whose payload has already been removed.
             jdbc.update("INSERT INTO gdelt_events VALUES (1), (3)");
@@ -100,11 +100,11 @@ class StatisticsServiceTests {
     @Test
     void sourceCountMatchesDistinctForNullsEmptyStringsUnicodeAndDuplicates() {
         assertValue(service.report(null, null), "sources", 0);
-        jdbc.update("INSERT INTO articles VALUES (1, NULL, ?), (2, NULL, ?)", NOW, NOW);
+        jdbc.update("INSERT INTO articles(id,domain,created_at) VALUES (1, NULL, ?), (2, NULL, ?)", NOW, NOW);
         assertValue(service.report(null, null), "sources", 0);
         long id = 3;
         for (String domain : new String[]{"", "", "münchen.test", "東京.test", "münchen.test", "é.test", "e.test"}) {
-            jdbc.update("INSERT INTO articles VALUES (?, ?, ?)", id++, domain, NOW);
+            jdbc.update("INSERT INTO articles(id,domain,created_at) VALUES (?, ?, ?)", id++, domain, NOW);
         }
         double reference = jdbc.queryForObject("SELECT COUNT(DISTINCT domain) FROM articles", Double.class);
         assertThat(reference).isEqualTo(5);
@@ -116,7 +116,7 @@ class StatisticsServiceTests {
     @Test
     void countsCurrentInventoryAndPeriodWorkWithoutMixingVersionsOrBoundaryTimes() {
         jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible', 'ACTIVE'), (2, 'other', 'SHADOW')");
-        jdbc.update("INSERT INTO articles VALUES (1, 'one.test', '2026-11-17T12:00:00Z'), (2, 'one.test', '2026-11-18T11:00:00Z'), (3, 'two.test', '2026-11-18T12:00:00Z')");
+        jdbc.update("INSERT INTO articles(id,domain,created_at) VALUES (1, 'one.test', '2026-11-17T12:00:00Z'), (2, 'one.test', '2026-11-18T11:00:00Z'), (3, 'two.test', '2026-11-18T12:00:00Z')");
         jdbc.update("INSERT INTO gdelt_events SELECT X FROM SYSTEM_RANGE(1, 10)");
         jdbc.update("INSERT INTO gdelt_mentions SELECT X FROM SYSTEM_RANGE(1, 20)");
         jdbc.update("INSERT INTO gdelt_event_payloads VALUES (101), (102), (103)");
@@ -171,7 +171,7 @@ class StatisticsServiceTests {
             jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible', ?)", status);
         }
         jdbc.update("INSERT INTO story_clustering_versions VALUES (2, 'other', 'ACTIVE')");
-        jdbc.update("INSERT INTO articles VALUES (1, 'one.test', '2026-11-18T11:00:00Z')");
+        jdbc.update("INSERT INTO articles(id,domain,created_at) VALUES (1, 'one.test', '2026-11-18T11:00:00Z')");
         jdbc.update("INSERT INTO stories VALUES (1, 1, 'ACTIVE', 1), (2, 2, 'ACTIVE', 1)");
         jdbc.update("INSERT INTO story_locations VALUES (1, 1, 'GM'), (2, 1, 'FR')");
         jdbc.update("INSERT INTO story_memberships VALUES (1, 1, 1, 1), (2, 2, 1, 1)");

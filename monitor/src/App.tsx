@@ -37,6 +37,7 @@ export default function App() {
           <Link href="/explore" underline="none" aria-current={isExplore ? "page" : undefined}>Explore</Link>
           <Link href="/statistics" underline="none" aria-current={isStatistics ? "page" : undefined}>Statistik</Link>
         </Box>
+        <Typography variant="caption" color="text.secondary">Daten der letzten sieben Tage</Typography>
       </Box>
       {isStatistics ? <StatisticsPage /> : isExplore ? <ExplorePage /> : <StoryOverview />}
     </Box>
