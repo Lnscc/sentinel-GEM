@@ -27,6 +27,12 @@ public class StatisticsService {
     private final EmbeddingUsageMetrics usage;
     private final String visibleVersion;
     private final RetentionWindow retention;
+    private OperationsStatisticsSampler operations;
+
+    @Autowired
+    void setOperations(OperationsStatisticsSampler operations) {
+        this.operations = operations;
+    }
 
     public StatisticsService(JdbcTemplate jdbc, EmbeddingUsageMetrics usage, String visibleVersion) {
         this(jdbc, usage, visibleVersion, new RetentionWindow());
@@ -127,7 +133,8 @@ public class StatisticsService {
                     instant(rs.getTimestamp(3))), version, Timestamp.from(start), Timestamp.from(end)));
         }
         runs.sort(Comparator.comparing(Run::startedAt).reversed());
-        return new StatisticsReport(now, period, visibleVersion, versionStatus, List.copyOf(metrics), List.copyOf(runs));
+        return new StatisticsReport(now, period, visibleVersion, versionStatus, List.copyOf(metrics), List.copyOf(runs),
+                operations == null ? null : operations.report(now));
     }
 
     private void stories(List<Metric> metrics, Long version, Instant now) {

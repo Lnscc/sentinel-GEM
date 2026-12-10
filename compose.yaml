@@ -32,6 +32,9 @@ services:
       DATA_RETENTION_MEMBER_BATCH_SIZE: ${DATA_RETENTION_MEMBER_BATCH_SIZE:-5000}
       DATA_RETENTION_MAX_BATCHES_PER_RUN: ${DATA_RETENTION_MAX_BATCHES_PER_RUN:-8}
       STORIES_VISIBLE_VERSION:
+      STATISTICS_DATABASE_DISK_PATH: /var/lib/sentinel-postgres
+    volumes:
+      - postgres-data:/var/lib/sentinel-postgres:ro
     depends_on:
       postgres:
         condition: service_healthy

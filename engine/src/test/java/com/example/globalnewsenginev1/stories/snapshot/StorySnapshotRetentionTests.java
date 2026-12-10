@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
+import com.example.globalnewsenginev1.statistics.CleanupStatistics;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -24,8 +26,27 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class StorySnapshotRetentionTests {
+
+    @Test
+    void recordsSuccessfulNoOpButNotYieldedPoll() {
+        var jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class)).thenReturn(List.of(1L));
+        var retention = retention(jdbc, 1);
+        var recorder = mock(CleanupRunRecorder.class);
+        retention.setCleanupRuns(recorder);
+        doReturn(null).when(retention).compactBatch(anyLong(), any());
+        retention.compactSnapshots();
+        verify(recorder).succeeded(eq(CleanupStatistics.SNAPSHOT), any());
+
+        var failedRecorder = mock(CleanupRunRecorder.class);
+        retention.setCleanupRuns(failedRecorder);
+        doThrow(new CannotAcquireLockException("busy")).when(retention).compactBatch(anyLong(), any());
+        retention.compactSnapshots();
+        verifyNoInteractions(failedRecorder);
+    }
 
     @ParameterizedTest
     @MethodSource("timeouts")

@@ -1,8 +1,11 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
+import com.example.globalnewsenginev1.statistics.CleanupStatistics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.CannotAcquireLockException;
@@ -32,6 +35,10 @@ class StorySnapshotRetention {
     private final Duration statementTimeout;
     private final Duration lockTimeout;
     private final StorySnapshotRetentionPreparation preparation;
+    private CleanupRunRecorder cleanupRuns;
+
+    @Autowired
+    void setCleanupRuns(CleanupRunRecorder cleanupRuns) { this.cleanupRuns = cleanupRuns; }
 
     StorySnapshotRetention(
             JdbcTemplate jdbc,
@@ -70,12 +77,14 @@ class StorySnapshotRetention {
     void compactSnapshots() {
         Instant cutoff = Instant.now().minus(minimumAge);
         int remainingBatches = maxBatches;
+        boolean successful = true;
         for (long version : jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class)) {
             while (remainingBatches > 0) {
                 Batch batch;
                 try {
                     batch = compactBatch(version, cutoff);
                 } catch (QueryTimeoutException | CannotAcquireLockException | TransactionTimedOutException exception) {
+                    successful = false;
                     remainingBatches--;
                     // A rolled-back batch is safe to retry at the next poll; let publishers proceed now.
                     LOGGER.warn("Story snapshot retention yielded: version={} reason={}",
@@ -90,6 +99,7 @@ class StorySnapshotRetention {
             }
             if (remainingBatches == 0) break;
         }
+        if (successful && cleanupRuns != null) cleanupRuns.succeeded(CleanupStatistics.SNAPSHOT, Instant.now());
     }
 
     Batch compactBatch(long version, Instant cutoff) {
@@ -101,7 +111,7 @@ class StorySnapshotRetention {
                     lockTimeout.toMillis() + "ms");
             if (!Boolean.TRUE.equals(jdbc.queryForObject(
                     "SELECT pg_try_advisory_xact_lock(?)", Boolean.class, version))) {
-                return null;
+                throw new CannotAcquireLockException("Snapshot retention version is busy");
             }
             Long snapshot = nextSnapshot(version, cutoff);
             if (snapshot == null) return null;
