@@ -1,7 +1,6 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
-import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
-import com.example.globalnewsenginev1.statistics.CleanupStatistics;
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -99,7 +98,7 @@ class StorySnapshotRetention {
             }
             if (remainingBatches == 0) break;
         }
-        if (successful && cleanupRuns != null) cleanupRuns.succeeded(CleanupStatistics.SNAPSHOT, Instant.now());
+        if (successful && cleanupRuns != null) cleanupRuns.succeeded(CleanupRunRecorder.SNAPSHOT, Instant.now());
     }
 
     Batch compactBatch(long version, Instant cutoff) {

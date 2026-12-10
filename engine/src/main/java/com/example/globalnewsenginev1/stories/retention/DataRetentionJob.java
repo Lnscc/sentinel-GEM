@@ -1,8 +1,7 @@
 package com.example.globalnewsenginev1.stories.retention;
 
 import com.example.globalnewsenginev1.retention.RetentionWindow;
-import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
-import com.example.globalnewsenginev1.statistics.CleanupStatistics;
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +41,6 @@ class DataRetentionJob {
             if (result.removedRows() == 0 && !result.moreWork()) break;
             LOGGER.info("Seven-day retention batch: selectedArticles={}, removed={}", result.articlesSelected(), result.removed());
         }
-        if (cleanupRuns != null) cleanupRuns.succeeded(CleanupStatistics.DATA, window.now());
+        if (cleanupRuns != null) cleanupRuns.succeeded(CleanupRunRecorder.DATA, window.now());
     }
 }

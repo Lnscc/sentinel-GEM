@@ -1,4 +1,4 @@
-package com.example.globalnewsenginev1.statistics;
+package com.example.globalnewsenginev1.retention;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,6 +14,9 @@ import java.time.Instant;
 /** Observability must not turn a committed cleanup into a failed cleanup. */
 @Component
 public class CleanupRunRecorder {
+    public static final String DATA = "data-retention";
+    public static final String PAYLOAD = "payload-retention";
+    public static final String SNAPSHOT = "snapshot-retention";
     private static final Logger LOGGER = LoggerFactory.getLogger(CleanupRunRecorder.class);
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;

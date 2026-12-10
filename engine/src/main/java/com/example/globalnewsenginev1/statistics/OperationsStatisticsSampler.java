@@ -58,7 +58,7 @@ public class OperationsStatisticsSampler {
                     true, List.of(), List.of(), List.of());
         }
         return new OperationsStatistics(report.measuredAt(), report.lastAttemptAt(), report.unavailableReason(),
-                report.measuredAt() == null || report.measuredAt().isBefore(now.minus(Duration.ofMinutes(15))),
+                report.stale() || report.measuredAt() == null || report.measuredAt().isBefore(now.minus(Duration.ofMinutes(15))),
                 report.metrics(), report.storageHistory().stream().filter(row -> !row.measuredAt().isBefore(cutoff)).toList(),
                 report.cleanups());
     }

@@ -1,7 +1,6 @@
 package com.example.globalnewsenginev1.gdelt.retention;
 
-import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
-import com.example.globalnewsenginev1.statistics.CleanupStatistics;
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -26,7 +25,7 @@ class GdeltPayloadRetentionJobTests {
         job.setCleanupRuns(recorder);
         when(service.cleanupBatch(any(), eq(2))).thenReturn(new GdeltPayloadRetentionResult(0, 0, 0));
         job.cleanupPayloads();
-        verify(recorder).succeeded(eq(CleanupStatistics.PAYLOAD), any());
+        verify(recorder).succeeded(eq(CleanupRunRecorder.PAYLOAD), any());
 
         var failedRecorder = mock(CleanupRunRecorder.class);
         job.setCleanupRuns(failedRecorder);

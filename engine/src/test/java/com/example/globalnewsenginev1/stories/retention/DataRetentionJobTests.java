@@ -1,8 +1,7 @@
 package com.example.globalnewsenginev1.stories.retention;
 
 import com.example.globalnewsenginev1.retention.RetentionWindow;
-import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
-import com.example.globalnewsenginev1.statistics.CleanupStatistics;
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
@@ -22,7 +21,7 @@ class DataRetentionJobTests {
         job.setCleanupRuns(recorder);
         when(service.clean(now)).thenReturn(new DataRetentionService.Result(false, 0, Map.of()));
         job.clean();
-        verify(recorder).succeeded(CleanupStatistics.DATA, now);
+        verify(recorder).succeeded(CleanupRunRecorder.DATA, now);
 
         var busyRecorder = mock(CleanupRunRecorder.class);
         job.setCleanupRuns(busyRecorder);

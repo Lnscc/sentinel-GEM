@@ -1,7 +1,6 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
-import com.example.globalnewsenginev1.statistics.CleanupRunRecorder;
-import com.example.globalnewsenginev1.statistics.CleanupStatistics;
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -39,7 +38,7 @@ class StorySnapshotRetentionTests {
         retention.setCleanupRuns(recorder);
         doReturn(null).when(retention).compactBatch(anyLong(), any());
         retention.compactSnapshots();
-        verify(recorder).succeeded(eq(CleanupStatistics.SNAPSHOT), any());
+        verify(recorder).succeeded(eq(CleanupRunRecorder.SNAPSHOT), any());
 
         var failedRecorder = mock(CleanupRunRecorder.class);
         retention.setCleanupRuns(failedRecorder);

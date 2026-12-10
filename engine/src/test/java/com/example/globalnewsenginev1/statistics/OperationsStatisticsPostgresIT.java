@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.statistics;
 
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
+
 import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -146,11 +148,13 @@ class OperationsStatisticsPostgresIT {
         restarted.sample();
         assertThat(restarted.report(NOW.plusSeconds(300)).measuredAt()).isEqualTo(NOW);
         assertThat(restarted.report(NOW.plusSeconds(300)).unavailableReason()).isNotBlank();
+        assertThat(restarted.report(NOW.plusSeconds(300)).stale()).isTrue();
         var changedVersion = sampler(NOW.plusSeconds(300),"","different-visible-version");
         changedVersion.sample();
         assertThat(changedVersion.report(NOW.plusSeconds(300)).measuredAt()).isNull();
         jdbc.execute("ALTER TABLE statistics_samples RENAME TO hidden_samples");
         sampler.sample();
+        assertThat(sampler.report(NOW).stale()).isTrue();
         var report = sampler.report(NOW.plusSeconds(901));
         assertThat(report.measuredAt()).isEqualTo(NOW);
         assertThat(report.lastAttemptAt()).isEqualTo(NOW);

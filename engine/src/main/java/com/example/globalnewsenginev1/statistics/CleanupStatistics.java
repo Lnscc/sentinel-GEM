@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.statistics;
 
+import com.example.globalnewsenginev1.retention.CleanupRunRecorder;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -17,11 +19,11 @@ import java.util.function.Supplier;
 /** Bounded background probes; never called from the statistics HTTP transaction. */
 @Component
 public class CleanupStatistics {
-    public static final String DATA = "data-retention";
+    public static final String DATA = CleanupRunRecorder.DATA;
     public static final String DATA_SIGNALS = "data-retention-signals";
     public static final String DATA_EMBEDDINGS = "data-retention-embeddings";
-    public static final String PAYLOAD = "payload-retention";
-    public static final String SNAPSHOT = "snapshot-retention";
+    public static final String PAYLOAD = CleanupRunRecorder.PAYLOAD;
+    public static final String SNAPSHOT = CleanupRunRecorder.SNAPSHOT;
     private static final int CAP = 10_001;
     private static final String ARTICLE_ELIGIBLE = """
             NOT EXISTS (
