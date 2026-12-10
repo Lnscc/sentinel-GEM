@@ -1,6 +1,7 @@
 package com.example.globalnewsenginev1.statistics;
 
 import com.example.globalnewsenginev1.stories.EmbeddingUsageMetrics;
+import com.example.globalnewsenginev1.retention.RetentionWindow;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,19 +26,23 @@ public class StatisticsService {
     private final JdbcTemplate jdbc;
     private final EmbeddingUsageMetrics usage;
     private final String visibleVersion;
-    private final Clock clock;
+    private final RetentionWindow retention;
+
+    public StatisticsService(JdbcTemplate jdbc, EmbeddingUsageMetrics usage, String visibleVersion) {
+        this(jdbc, usage, visibleVersion, new RetentionWindow());
+    }
 
     @Autowired
     public StatisticsService(JdbcTemplate jdbc, EmbeddingUsageMetrics usage,
-                             @Value("${stories.visible-version}") String visibleVersion) {
-        this(jdbc, usage, visibleVersion, Clock.systemUTC());
-    }
-
-    StatisticsService(JdbcTemplate jdbc, EmbeddingUsageMetrics usage, String visibleVersion, Clock clock) {
+                             @Value("${stories.visible-version}") String visibleVersion, RetentionWindow retention) {
         this.jdbc = new StatisticsJdbcTemplate(jdbc);
         this.usage = usage;
         this.visibleVersion = visibleVersion;
-        this.clock = clock;
+        this.retention = retention;
+    }
+
+    StatisticsService(JdbcTemplate jdbc, EmbeddingUsageMetrics usage, String visibleVersion, Clock clock) {
+        this(jdbc, usage, visibleVersion, new RetentionWindow(clock));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, timeout = 45)
@@ -47,21 +52,18 @@ public class StatisticsService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, timeout = 45)
     public StatisticsReport recent(int hours) {
-        if (hours < 1 || hours > 744) throw new IllegalArgumentException("hours must be between 1 and 744");
+        if (hours < 1 || hours > 168) throw new IllegalArgumentException("hours must be between 1 and 168");
         return report(null, null, hours);
     }
 
     private StatisticsReport report(String from, String to, Integer hours) {
-        Instant now = clock.instant();
+        Instant now = retention.now();
         Instant end = parse(to, now);
         if (end.isAfter(now) || end.isBefore(Instant.EPOCH)) {
             throw new IllegalArgumentException("to must be between 1970-01-01T00:00:00Z and now");
         }
         Instant start = parse(from, end.minus(Duration.ofHours(hours == null ? 24 : hours)));
-        if (!start.isBefore(end) || start.isBefore(Instant.EPOCH)
-                || Duration.between(start, end).compareTo(Duration.ofDays(31)) > 0) {
-            throw new IllegalArgumentException("Expected from < to <= now, with a maximum period of 31 days");
-        }
+        retention.requireRange(start, end, now);
         Period period = new Period(start, end);
         List<Metric> metrics = new ArrayList<>();
         Map<String, Object> stock = jdbc.queryForMap("""
@@ -96,11 +98,11 @@ public class StatisticsService {
                 WHERE NOT EXISTS (SELECT 1 FROM gdelt_gkg domain_row WHERE domain_row.id = payload.id)
                 """);
         inventory(metrics, "articles", "inventory", "Artikel", value(stock, "articles"), "Artikel",
-                "Alle dauerhaft gespeicherten Artikel.", now, null);
+                "Aktuell persistierte Artikel; bis zur Bereinigung kann der Bestand bereits abgelaufene Artikel enthalten.", now, null);
         inventory(metrics, "sources", "inventory", "Quellen", sources, "Domains",
-                "Unterschiedliche Artikel-Domains; keine Verlage oder rechtlich unabhängigen Quellen.", now, null);
+                "Domains aktuell persistierter Artikel; bis zur Bereinigung auch aus abgelaufenem Bestand. Keine Verlage oder rechtlich unabhängigen Quellen.", now, null);
         inventory(metrics, "signals", "inventory", "GDELT-Signale", value(stock, "signals"), "Signale",
-                "Persistierte GDELT-Domänenzeilen für Events, Mentions und GKG; keine Payload-Historie.", now, null);
+                "Aktuell persistierte GDELT-Domänenzeilen für Events, Mentions und GKG; bis zur Bereinigung auch abgelaufener Bestand, keine Payload-Historie.", now, null);
         inventory(metrics, "pendingPayloads", "processing", "Ausstehende Payloads", pending, "Payloads",
                 "Vorhandene Payloads ohne zugehörige Domänenzeile laut Pipeline-Health-View.", now, null);
         inventory(metrics, "processingErrors", "processing", "Offene Verarbeitungsfehler", value(stock, "errors"), "Fehler",
@@ -139,15 +141,15 @@ public class StatisticsService {
                 FROM stories WHERE clustering_version_id = ? AND state <> 'SUPERSEDED'
                 """, version);
         inventory(metrics, "stories", "stories", "Stories", value(values, "stories"), "Stories",
-                "Nicht ersetzte Stories der sichtbaren Version (ACTIVE und CLOSED).", now, missing);
+                "Aktuell persistierte, nicht ersetzte Stories der sichtbaren Version (ACTIVE und CLOSED); bis zur Bereinigung kann abgelaufener Bestand enthalten sein.", now, missing);
         inventory(metrics, "singletonStories", "stories", "Stories mit 1 Artikel", value(values, "singletons"), "Stories",
-                "Nicht ersetzte Stories mit genau einem aktuellen Mitglied der sichtbaren Version.", now, missing);
+                "Nicht ersetzte Stories mit genau einem aktuellen Mitglied der sichtbaren Version. Momentaufnahme des persistierten Bestands; bis zur Bereinigung auch abgelaufene Mitglieder.", now, missing);
         inventory(metrics, "smallStories", "stories", "Stories mit 2–5 Artikeln", value(values, "small"), "Stories",
-                "Nicht ersetzte Stories mit 2 bis 5 aktuellen Mitgliedern der sichtbaren Version.", now, missing);
+                "Nicht ersetzte Stories mit 2 bis 5 aktuellen Mitgliedern der sichtbaren Version. Momentaufnahme des persistierten Bestands; bis zur Bereinigung auch abgelaufene Mitglieder.", now, missing);
         inventory(metrics, "mediumStories", "stories", "Stories mit 6–20 Artikeln", value(values, "medium"), "Stories",
-                "Nicht ersetzte Stories mit 6 bis 20 aktuellen Mitgliedern der sichtbaren Version.", now, missing);
+                "Nicht ersetzte Stories mit 6 bis 20 aktuellen Mitgliedern der sichtbaren Version. Momentaufnahme des persistierten Bestands; bis zur Bereinigung auch abgelaufene Mitglieder.", now, missing);
         inventory(metrics, "largeStories", "stories", "Stories mit über 20 Artikeln", value(values, "large"), "Stories",
-                "Nicht ersetzte Stories mit mehr als 20 aktuellen Mitgliedern der sichtbaren Version.", now, missing);
+                "Nicht ersetzte Stories mit mehr als 20 aktuellen Mitgliedern der sichtbaren Version. Momentaufnahme des persistierten Bestands; bis zur Bereinigung auch abgelaufene Mitglieder.", now, missing);
         Double countries = version == null ? null : number("""
                 SELECT COUNT(DISTINCT location.country_code) FROM story_locations location
                 JOIN stories story ON story.id = location.story_id
@@ -155,7 +157,7 @@ public class StatisticsService {
                   AND location.rank = 1 AND TRIM(location.country_code) <> ''
                 """, version);
         inventory(metrics, "countries", "stories", "Länder", countries, "Länder",
-                "Unterschiedliche Ländercodes der primären Orte nicht ersetzter Stories der sichtbaren Version.", now, missing);
+                "Ländercodes aktuell persistierter primärer Orte nicht ersetzter Stories der sichtbaren Version; bis zur Bereinigung können abgelaufene Ortsbelege enthalten sein.", now, missing);
         // Unique current refs plus the non-null article ID/ref FK give one row per article/version.
         Double members = version == null ? null : number("""
                 SELECT COUNT(*) FROM story_memberships member
@@ -164,15 +166,15 @@ public class StatisticsService {
                   AND story.state <> 'SUPERSEDED'
                 """, version);
         inventory(metrics, "assignedArticles", "stories", "Zugeordnete Artikel", members, "Artikel",
-                "Unterschiedliche Artikel mit aktueller Mitgliedschaft in nicht ersetzten Stories der sichtbaren Version.", now, missing);
+                "Aktuell persistierte Artikel mit aktueller Mitgliedschaft in nicht ersetzten Stories der sichtbaren Version; bis zur Bereinigung auch abgelaufene Artikel.", now, missing);
     }
 
     private void processing(List<Metric> metrics, Long version, Period period, Instant now) {
         Timestamp from = Timestamp.from(period.from());
         Timestamp to = Timestamp.from(period.to());
         period(metrics, "incomingArticles", "processing", "Neu gespeicherte Artikel",
-                number("SELECT COUNT(*) FROM articles WHERE created_at >= ? AND created_at < ?", from, to),
-                "Artikel", "Artikel mit created_at im gewählten Zeitraum; keine Publikationszeit.", period, null);
+                number("SELECT COUNT(*) FROM articles WHERE created_at >= ? AND created_at < ? AND first_seen_at >= ?", from, to, Timestamp.from(now.minus(RetentionWindow.PERIOD))),
+                "Artikel", "Noch vorhandene Artikel mit created_at im gewählten Zeitraum und first_seen_at im aktuellen Sieben-Tage-Fenster; keine Publikationszeit oder dauerhafte Aktivitätshistorie.", period, null);
         Map<String, Object> imports = jdbc.queryForMap("""
                 SELECT COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS succeeded,
                        COALESCE(SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END), 0) AS failed,
@@ -193,12 +195,12 @@ public class StatisticsService {
                 number("SELECT COUNT(*) FROM gdelt_import_files WHERE status = 'PROCESSING'"), "Dateien",
                 "Aktueller Status PROCESSING; kein historischer Status zum Zeitraumende.", now, null);
         String missing = version == null ? "Die konfigurierte sichtbare Clustering-Version ist nicht vorhanden oder nicht ACTIVE." : null;
-        Double processed = version == null ? null : ProcessedArticleCounter.count(jdbc, version, from, to);
+        Double processed = version == null ? null : ProcessedArticleCounter.count(jdbc, version, from, to, Timestamp.from(now.minus(RetentionWindow.PERIOD)));
         period(metrics, "processedArticles", "processing", "In Story-Läufen gelesene Artikel", processed, "Artikel",
-                "Unterschiedliche Snapshot-Artikel erfolgreicher Story-Läufe der sichtbaren Version nach completed_at; kann früher eingelesene Artikel enthalten.", period, missing);
+                "Vereinigung der Snapshot-Artikel erfolgreicher Story-Läufe der sichtbaren Version nach completed_at, beschränkt auf noch vorhandene Artikel mit first_seen_at im aktuellen Sieben-Tage-Fenster; keine dauerhafte Aktivitätshistorie.", period, missing);
         period(metrics, "processingThroughput", "processing", "Story-Verarbeitungsdurchsatz",
                 processed == null ? null : processed / (Duration.between(period.from(), period.to()).toNanos() / 3_600_000_000_000.0), "Artikel/Stunde",
-                "Unterschiedliche Snapshot-Artikel erfolgreicher Story-Läufe geteilt durch die Stunden des gewählten Zeitraums; keine reine Rechenleistung.", period, missing);
+                "Noch vorhandene Snapshot-Artikel erfolgreicher Story-Läufe mit first_seen_at im aktuellen Sieben-Tage-Fenster, geteilt durch die Stunden des gewählten Zeitraums; keine reine Rechenleistung oder dauerhafte Aktivitätshistorie.", period, missing);
         Map<String, Object> runs = version == null ? Map.of() : jdbc.queryForMap("""
                 SELECT COALESCE(SUM(CASE WHEN status = 'SUCCEEDED' THEN 1 ELSE 0 END), 0) AS succeeded,
                        COALESCE(SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END), 0) AS failed,

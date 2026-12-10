@@ -178,7 +178,7 @@ class StorySnapshotRetention {
                       ))
                   )
                 ORDER BY (archive.snapshot_id IS NULL), (preparation.snapshot_id IS NULL),
-                         commit.id NULLS LAST, run.started_at, run.id
+                         snapshot.created_at, snapshot.id, run.id
                 LIMIT 1
                 """, (rs, rowNum) -> rs.getLong(1), version, RECENT_PUBLISHED_SNAPSHOTS,
                 version, version, Timestamp.from(cutoff)).stream().findFirst().orElse(null);
@@ -249,6 +249,7 @@ class StorySnapshotRetention {
                           WHERE pair.snapshot_id = member.snapshot_id
                             AND pair.right_article_input_id = member.article_input_id
                       )
+                    ORDER BY member.article_input_id
                     LIMIT ?
                 ) doomed
                 WHERE target.ctid = doomed.ctid

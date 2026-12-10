@@ -27,8 +27,8 @@ public class StoryController {
 
     private static final Set<String> LIST_PARAMETERS = Set.of(
             "offset", "limit", "sort", "direction", "from", "to", "q", "domain", "country", "region",
-            "bounds");
-    private static final Set<String> MAP_PARAMETERS = Set.of("from", "to", "q", "domain", "country", "region");
+            "bounds", "hours");
+    private static final Set<String> MAP_PARAMETERS = Set.of("from", "to", "q", "domain", "country", "region", "hours");
 
     private final StoryQueryService queryService;
 
@@ -53,7 +53,7 @@ public class StoryController {
     ) {
         validateParameters(parameters, MAP_PARAMETERS);
         return queryService.mapPositions(new StorySearchCriteria(parseInstant("from", from), parseInstant("to", to),
-                query, domain, parseLocationCode("country", country), parseLocationCode("region", region), null));
+                query, domain, parseLocationCode("country", country), parseLocationCode("region", region), null, parseHours(parameters.get("hours"))));
     }
 
     @GetMapping("/map-markers")
@@ -98,7 +98,16 @@ public class StoryController {
         return queryService.stories(offset, limit, sort, direction,
                 new StorySearchCriteria(parseInstant("from", from), parseInstant("to", to), query, domain,
                         parseLocationCode("country", country), parseLocationCode("region", region),
-                        parseBounds(bounds)));
+                        parseBounds(bounds), parseHours(parameters.get("hours"))));
+    }
+
+    private Integer parseHours(String value) {
+        if (value == null) return null;
+        try {
+            return Integer.valueOf(value);
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("hours must be between 1 and 168");
+        }
     }
 
     private void validateParameters(Map<String, String> parameters, Set<String> allowed) {

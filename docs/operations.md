@@ -1,5 +1,61 @@
 # Operations
 
+## Rollierende Sieben-Tage-Aufbewahrung
+
+GEM-131 begrenzt Artikel, Stories und Statistik auf 168 Stunden. Der feste
+Artikel-Zeitanker ist `first_seen_at`; Updates verlaengern die Lebensdauer nicht.
+Abhaengige Inputs, Embeddings und Belege werden konsistent mitbereinigt.
+Quell-, Import- und Laufdaten haben eigene feste urspruengliche Zeitanker.
+Abgelaufene Quellmeldungen werden nicht erneut importiert oder verarbeitet.
+Eine spaetere neue Quellmeldung mit derselben bereits geloeschten URL ist eine
+neue Artikelidentitaet; es wird keine unbegrenzt wachsende URL-Sperrliste gefuehrt.
+
+Der Gesamtbereinigungsjob ist mit `DATA_RETENTION_ENABLED=false` standardmaessig
+ausgeschaltet. `DATA_RETENTION_BATCH_SIZE` und `DATA_RETENTION_MAX_BATCHES_PER_RUN`
+begrenzen die Arbeit pro Wartungsdurchlauf. `DATA_RETENTION_MEMBER_BATCH_SIZE`
+begrenzt die stark vervielfachten Snapshot-Mitgliedschaften separat (Standard: 5.000).
+Compose reicht diese vier Variablen aus `.env` an die Engine weiter.
+Er nutzt die bestehenden
+Versionssperren und gibt laufenden Publikationen Vorrang. Frische Laeufe und
+Embedding-Versuche werden kurzzeitig geschuetzt, abgelaufene Leases nicht.
+Die kleine Snapshot-Metadatenbereinigung hat ein separates Ein-Sekunden-Budget.
+Bei Zeit- oder Locklimit wird sie verschoben; konsistente Artikel- und
+Quellbereinigung kann trotzdem committen. `moreWork` kennzeichnet verbleibende Arbeit.
+Die bestehende fruehere Snapshot-Verdichtung bleibt notwendig; sieben Tage
+Produktbestand bedeuten nicht sieben Tage aller periodischen Vollkopien.
+Sie setzt begonnene Vorbereitung fort und waehlt danach chronologisch nach
+Snapshot-Erstellzeit, damit neue erfolgreiche Laeufe alte Fehlversuche nicht
+verdraengen. `stories.snapshots.article-sets.backfill.enabled` bleibt im Normalbetrieb
+aktiv, damit exakte Artikelmengen bereits waehrend der Schonfrist vorbereitet werden.
+Auch ein fachlich unveraenderter Fuenf-Minuten-Lauf kann eine neue Vollkopie erzeugen;
+der Kapazitaetsnachweis muss deshalb bis zu 288 Zustaende pro Tag beruecksichtigen.
+
+Vor Aktivierung muss die neue Gesamtbereinigung auf einer isolierten Kopie
+inklusive mehrerer Zeitfenster und Datenzufluss geprueft werden. Die Migration
+baut zusaetzliche Fremdschluessel-Indizes auf und benoetigt Platz sowie ein
+Wartungsfenster. Eine fast volle Produktivplatte reicht dafuer nicht aus.
+Auch Loeschungen geben Platz zunaechst zur Wiederverwendung frei; physische
+Verkleinerung und Erstabbau benoetigen eine gesondert vorbereitete Migration.
+Bei grossem Erstabbau auch normale VACUUM-Durchlaeufe einplanen: viele bereits
+geloeschte Indexeintraege koennen selbst indizierte Leerheitspruefungen ueber das
+Zeitlimit treiben. Ein normales VACUUM entfernt diese Eintraege, ohne eine
+vollstaendige Tabellenreorganisation zu verlangen.
+Im Live-Betrieb Autovacuum aktiv lassen und seine tatsaechliche Aufholrate
+unter der Hintergrundlast pruefen; komprimierte Kopietests mit manuellen
+VACUUM-Durchlaeufen ersetzen diesen Nachweis nicht.
+Sicherung, Restoreprobe, benoetigte temporaere Reserve und Rueckweg sind vor
+einem produktiven Lauf festzuhalten. Die alte gesperrte Datenbank sowie separate
+Backups sind kein Ziel des Jobs. Externes Anwendungsarchiv und dauerhafte
+historische Verfuegbarkeit sind vorerst nicht Bestandteil.
+
+Der [isolierte Nachweis vom 10. Dezember](performance/seven-day-retention-2026-12-09.json)
+enthaelt einen Replay ueber 14 simulierte Tage, native Verdichtung und eine
+Kapazitaetsrechnung. Das gemeinsame Wartungsmodell erreicht zeitweise neun
+Vollzustaende; sechs sind keine garantierte Platzgrenze. Der Nachweis ersetzt
+weder reale VPS-IOPS noch die normale Pipeline- und Vordergrundlastpruefung in
+GEM-129. Groesse, Zusatzreserve und der vorbereitete physische Erstabbau sind
+deshalb gemeinsam zu bewerten.
+
 ## Start
 
 ```powershell

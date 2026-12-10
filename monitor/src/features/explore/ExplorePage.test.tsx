@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 it("restores shared filters and sends changed criteria to the first page", async () => {
-  window.history.replaceState(null, "", "/explore?view=articles&period=all&country=GM&page=2");
+  window.history.replaceState(null, "", "/explore?view=articles&period=7d&country=GM&page=2");
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = new URL(String(input), window.location.origin);
     if (url.pathname.endsWith("/countries")) return respond([country]);
@@ -39,7 +39,7 @@ it("restores shared filters and sends changed criteria to the first page", async
 
   expect(await screen.findByRole("heading", { name: article.url })).toBeVisible();
   expect(screen.getByRole("button", { name: "Artikel" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("combobox", { name: "Zeitraum" })).toHaveValue("all");
+  expect(screen.getByRole("combobox", { name: "Zeitraum" })).toHaveValue("7d");
   expect(screen.getByRole("combobox", { name: "Erwähntes Land" })).toHaveValue("GM");
   expect(screen.getByRole("link", { name: "Originalquelle öffnen" })).toHaveAttribute("href", article.url);
   expect(screen.getByText("Erwähnte Länder: Deutschland")).toBeVisible();
@@ -49,7 +49,7 @@ it("restores shared filters and sends changed criteria to the first page", async
   await user.type(screen.getByRole("textbox", { name: "Quellendomain" }), "example.com");
   await user.click(screen.getByRole("button", { name: "Suchen" }));
   expect(await screen.findByText("Keine Treffer für diese Filter.")).toBeVisible();
-  expect(fetchMock).toHaveBeenCalledWith("/api/explore/articles?q=25%25_&country=GM&domain=example.com&period=all", expect.anything());
+  expect(fetchMock).toHaveBeenCalledWith("/api/explore/articles?q=25%25_&country=GM&domain=example.com&period=7d", expect.anything());
   expect(new URLSearchParams(window.location.search).has("page")).toBe(false);
 });
 

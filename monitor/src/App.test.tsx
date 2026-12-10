@@ -120,7 +120,8 @@ describe("Globales Lagebild", () => {
     expect(url.searchParams.get("sort")).toBe("priority");
     expect(url.searchParams.get("direction")).toBe("desc");
     expect(url.searchParams.get("limit")).toBe("100");
-    expect(url.searchParams.get("from")).toBeTruthy();
+    expect(url.searchParams.get("hours")).toBe("24");
+    expect(url.searchParams.has("from")).toBe(false);
     expect(screen.getAllByText(/2 Artikel · 2 Quellen/)).toHaveLength(2);
   });
 

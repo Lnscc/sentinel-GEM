@@ -31,6 +31,9 @@ import java.time.ZoneOffset;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GdeltRawToStagingTransformerTests {
+    private static final com.example.globalnewsenginev1.retention.RetentionWindow RETENTION =
+            new com.example.globalnewsenginev1.retention.RetentionWindow(java.time.Clock.fixed(
+                    java.time.Instant.parse("2026-07-06T00:00:00Z"), java.time.ZoneOffset.UTC));
 
     private JdbcTemplate jdbcTemplate;
     private GdeltRawToStagingTransformer transformer;
@@ -71,7 +74,18 @@ class GdeltRawToStagingTransformerTests {
         jdbcTemplate = new JdbcTemplate(dataSource);
         TransactionTemplate transactionTemplate =
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource));
-        transformer = new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate);
+        transformer = new GdeltRawToStagingTransformer(jdbcTemplate, transactionTemplate, java.time.Duration.ZERO, RETENTION);
+    }
+
+    @Test
+    void expiredPayloadIsNotParsedEvenWhenImportedRecently() {
+        Instant source = RETENTION.cutoff().minusSeconds(1);
+        long id = insertImportFile("EVENTS", "expired.export.CSV.zip", source);
+        insertRaw("gdelt_event_payloads", id, "expired.export.CSV.zip", source, 1, "bad\trow");
+        var result = transformer.transformCompletedRawRows(1);
+        assertThat(result.totalStaged()).isZero();
+        assertThat(result.errors()).isZero();
+        assertThat(countRows("gdelt_processing_errors")).isZero();
     }
 
     @Test
@@ -193,7 +207,7 @@ class GdeltRawToStagingTransformerTests {
                 new GdeltEventParser(),
                 new GdeltMentionParser(),
                 new GdeltGkgParser(),
-                Duration.ofMinutes(1));
+                Duration.ofMinutes(1), RETENTION);
 
         assertThat(delayedTransformer.transformCompletedRawRows(100).errors()).isEqualTo(1);
         assertThat(delayedTransformer.transformCompletedRawRows(100).errors()).isZero();

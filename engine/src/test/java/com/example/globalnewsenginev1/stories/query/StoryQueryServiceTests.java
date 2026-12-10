@@ -62,7 +62,8 @@ class StoryQueryServiceTests {
                 """);
         jdbc.execute("""
                 CREATE TABLE story_memberships (story_id UUID, clustering_version_id BIGINT,
-                    article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT)
+                    article_id BIGINT, current_marker SMALLINT, assignment_reason TEXT,
+                    article_ref TEXT, article_input_fingerprint TEXT)
                 """);
         jdbc.execute("""
                 CREATE TABLE story_locations (story_id UUID, rank INTEGER, name TEXT,
@@ -70,11 +71,17 @@ class StoryQueryServiceTests {
                     longitude DOUBLE PRECISION, source VARCHAR(64), confidence INTEGER,
                     supporting_articles INTEGER, supporting_domains INTEGER)
                 """);
-        service = new StoryQueryService(jdbc, "visible-version");
+        jdbc.execute("""
+                CREATE TABLE story_article_inputs(clustering_version_id BIGINT, article_ref TEXT,
+                    article_input_fingerprint TEXT, effective_at TIMESTAMP WITH TIME ZONE, title_input_hash TEXT, normalized_title TEXT,
+                    PRIMARY KEY(clustering_version_id,article_ref,article_input_fingerprint))
+                """);
+        service = new StoryQueryService(jdbc, "visible-version", new com.example.globalnewsenginev1.retention.RetentionWindow(
+                java.time.Clock.fixed(Instant.parse("2026-09-05T00:00:00Z"), ZoneOffset.UTC)));
     }
 
     @Test
-    void returnsAllValidPrimaryMapPositionsBeyondTheListLimitWithoutReadingArticleDetails() {
+    void returnsAllValidPrimaryMapPositionsBeyondTheListLimitWithRetainedMemberships() {
         assertThat(service.mapPositions(StorySearchCriteria.defaults())).isEmpty();
         seedVersion(1, "visible-version", "ACTIVE");
         seedVersion(2, "other-version", "SHADOW");
@@ -95,8 +102,6 @@ class StoryQueryServiceTests {
         jdbc.update("UPDATE story_locations SET latitude = NULL WHERE story_id = ?", new UUID(0, 108));
         seedLocation(109, 2, "Only secondary", "GM", "GM16", 52, 13, 100, 1, 1);
         seedLocation(110, "Not finite", "GM", "GM16", Double.NaN, Double.POSITIVE_INFINITY, 100, 1, 1);
-        jdbc.execute("DROP TABLE story_memberships");
-        jdbc.execute("DROP TABLE gdelt_gkg");
         jdbc.execute("DROP TABLE gdelt_events");
 
         List<StoryMapPosition> positions = service.mapPositions(StorySearchCriteria.defaults());
@@ -138,7 +143,7 @@ class StoryQueryServiceTests {
     }
 
     @Test
-    void returnsOnlyRequestedVisibleMarkerMetadataInBoundedBatchesWithoutDetails() {
+    void returnsOnlyRequestedRetainedMarkerMetadataInBoundedBatches() {
         seedVersion(1, "visible-version", "ACTIVE");
         seedVersion(2, "other-version", "SHADOW");
         seedArticle(1, "a", "2026-09-01T10:00:00Z");
@@ -149,9 +154,6 @@ class StoryQueryServiceTests {
         UUID superseded = seedStory(101, 1, "a", "SUPERSEDED", "2026-09-01T10:00:00Z");
         UUID otherVersion = seedStory(102, 2, "a", "ACTIVE", "2026-09-01T10:00:00Z");
         jdbc.update("UPDATE stories SET representative_title = 'Published title', representative_main_image_url = 'https://example.org/map.jpg' WHERE public_id = ?", ids.getFirst());
-        jdbc.execute("DROP TABLE story_locations");
-        jdbc.execute("DROP TABLE story_memberships");
-        jdbc.execute("DROP TABLE gdelt_gkg");
 
         assertThat(service.mapMarkers(ids)).hasSize(100);
         assertThat(service.mapMarkers(List.of(ids.getFirst(), ids.getFirst(), superseded, otherVersion, new UUID(9, 9))))
@@ -229,7 +231,7 @@ class StoryQueryServiceTests {
                     source_count = 1
                 WHERE public_id = ?
                 """, utc("2026-09-01T09:00:00Z"), storyId);
-        jdbc.update("INSERT INTO story_memberships VALUES (?, 1, 2, 1, 'MATCHED_COMPONENT')",
+        jdbc.update("INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,assignment_reason) VALUES (?, 1, 2, 1, 'MATCHED_COMPONENT')",
                 new UUID(0, 1));
 
         StorySummary story = service.stories(0, 20, "articleCount", "desc").stories().getFirst();
@@ -264,7 +266,7 @@ class StoryQueryServiceTests {
         assertThat(service.stories(0, 20, "articleCount", "asc").stories())
                 .extracting(StorySummary::id).containsExactly(last, middle, first);
         assertThat(service.stories(0, 20, "articleCount", "desc").stories())
-                .extracting(StorySummary::id).containsExactly(first, middle, last);
+                .extracting(StorySummary::id).containsExactly(first, last, middle);
     }
 
     @Test
@@ -530,6 +532,97 @@ class StoryQueryServiceTests {
         jdbc.update("INSERT INTO story_clustering_versions VALUES (?, ?, ?)", id, versionKey, status);
     }
 
+    @Test
+    void cleanStoryUsesPublishedProjectionAndKeepsItsValidRepresentative() {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "older", "2026-09-01T10:00:00Z");
+        seedArticle(2, "representative", "2026-09-02T10:00:00Z");
+        UUID id=seedStory(1,1,"representative","ACTIVE","2026-09-04T10:00:00Z");
+        seedMember(1,1,1,1,"MATCHED_COMPONENT");
+        seedProjectionCounts(1,2,2,2);
+        jdbc.update("UPDATE stories SET representative_title='Published representative' WHERE id=?",new UUID(0,1));
+        // Clean groups need no input-derived reconstruction, even if an old input payload is absent.
+        jdbc.update("DELETE FROM story_article_inputs");
+        StorySummary result=service.stories(0,20,"time","desc").stories().getFirst();
+        assertThat(result.id()).isEqualTo(id);
+        assertThat(result.memberCount()).isEqualTo(2);
+        assertThat(result.sourceCount()).isEqualTo(2);
+        assertThat(result.effectiveTo()).isEqualTo(Instant.parse("2026-09-04T10:00:00Z"));
+        assertThat(result.representativeArticle().id()).isEqualTo(2);
+        assertThat(result.representativeArticle().title()).isEqualTo("Published representative");
+    }
+
+    @Test
+    void mixedStoryKeepsValidRepresentativeWhileReconstructingRetainedProjection() {
+        seedVersion(1,"visible-version","ACTIVE");
+        seedArticle(1,"expired","old.example","2026-08-28T23:59:59Z");
+        seedArticle(2,"representative","new.example","2026-09-02T10:00:00Z");
+        seedArticle(3,"earlier-retained","other.example","2026-09-01T10:00:00Z");
+        UUID id=seedStory(1,1,"representative","ACTIVE","2026-09-04T10:00:00Z");
+        seedMember(1,1,1,1,"MATCHED_COMPONENT");
+        seedMember(1,1,3,1,"MATCHED_COMPONENT");
+        seedProjectionCounts(1,3,3,3);
+        StorySummary result=service.stories(0,20,"time","desc").stories().getFirst();
+        assertThat(result.id()).isEqualTo(id);
+        assertThat(result.memberCount()).isEqualTo(2);
+        assertThat(result.sourceCount()).isEqualTo(2);
+        assertThat(result.representativeArticle().id()).isEqualTo(2);
+        assertThat(result.effectiveFrom()).isEqualTo(Instant.parse("2026-09-01T10:00:00Z"));
+        assertThat(result.effectiveTo()).isEqualTo(Instant.parse("2026-09-02T10:00:00Z"));
+    }
+
+    @Test
+    void emptyStoryIsHiddenAndNonMemberRepresentativeFallsBackToRetainedMember() {
+        seedVersion(1,"visible-version","ACTIVE");
+        seedArticle(1,"not-a-member","2026-09-01T10:00:00Z");
+        seedArticle(2,"retained","2026-09-02T10:00:00Z");
+        UUID empty=seedStory(1,1,"not-a-member","ACTIVE","2026-09-02T10:00:00Z");
+        UUID fallback=seedStory(2,1,"not-a-member","ACTIVE","2026-09-02T10:00:00Z");
+        jdbc.update("DELETE FROM story_memberships WHERE article_id=1");
+        seedMember(2,1,2,1,"MATCHED_COMPONENT");
+        seedGkg(2,2,"Fallback headline","[]");
+        StoryPage result=service.stories(0,20,"time","desc");
+        assertThat(result.stories()).hasSize(1);
+        assertThat(result.stories().getFirst().id()).isEqualTo(fallback);
+        assertThat(result.stories().getFirst().representativeArticle().id()).isEqualTo(2);
+        assertThat(result.stories().getFirst().representativeArticle().title()).isEqualTo("Fallback headline");
+        assertThat(service.story(empty)).isEmpty();
+    }
+
+    @Test
+    void projectsOnlyRetainedMembersAndReplacesAnExpiredRepresentativeBeforeCleanup() {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "expired", "old.example", "2026-08-28T23:59:59Z");
+        seedArticle(2, "retained", "new.example", "2026-09-01T10:00:00Z");
+        UUID mixed = seedStory(1, 1, "expired", "ACTIVE", "2026-08-28T23:59:59Z");
+        UUID oldOnly = seedStory(2, 1, "expired", "ACTIVE", "2026-08-28T23:59:59Z");
+        seedMember(1, 1, 2, 1, "MATCHED_COMPONENT");
+        seedGkg(2, 2, "Retained headline", "[]");
+        // This cached location could be supported solely by the expired member.
+        seedLocation(1, "Expired evidence", "GM", "GM16", 52, 13, 100, 1, 1);
+
+        StorySummary result = service.stories(0, 20, "time", "desc").stories().getFirst();
+        assertThat(result.id()).isEqualTo(mixed);
+        assertThat(result.memberCount()).isOne();
+        assertThat(result.sourceCount()).isOne();
+        assertThat(result.representativeArticle().id()).isEqualTo(2);
+        assertThat(result.effectiveFrom()).isEqualTo(Instant.parse("2026-09-01T10:00:00Z"));
+        assertThat(result.location()).isNull();
+        assertThat(result.locations()).isEmpty();
+        assertThat(service.story(mixed).orElseThrow().members()).hasSize(1);
+        assertThat(service.story(mixed).orElseThrow().locations()).isEmpty();
+        assertThat(service.story(oldOnly)).isEmpty();
+        assertThat(service.mapMarkers(List.of(mixed, oldOnly))).hasSize(1);
+        assertThat(service.mapPositions(StorySearchCriteria.defaults())).isEmpty();
+        assertThat(service.countries()).isEmpty();
+        assertThat(service.stories(0, 20, "time", "desc",
+                new StorySearchCriteria(null, null, null, null, "GM", null, null)).stories()).isEmpty();
+        assertThatIllegalArgumentException().isThrownBy(() -> service.stories(0, 20, "time", "desc",
+                new StorySearchCriteria(null, null, null, null, null, null, null, 169)));
+        assertThat(service.stories(0, 20, "time", "desc",
+                new StorySearchCriteria(null, null, null, null, null, null, null, 168)).stories()).hasSize(1);
+    }
+
     private void seedArticle(long id, String ref, String seenAt) {
         seedArticle(id, ref, "example.org", seenAt);
     }
@@ -558,16 +651,25 @@ class StoryQueryServiceTests {
                 FROM articles article WHERE article.url_hash = ?
                 """, internalId, publicId, version, representative, state,
                 utc(effectiveFrom), utc(effectiveTo), representative);
+        Long articleId = jdbc.queryForObject("SELECT id FROM articles WHERE url_hash = ?", Long.class, representative);
+        seedMember(seed, version, articleId, 1, "NEW_COMPONENT");
         return publicId;
     }
 
     private void seedMember(long storySeed, long version, long article, Integer current, String reason) {
-        jdbc.update("INSERT INTO story_memberships VALUES (?, ?, ?, ?, ?)",
-                new UUID(0, storySeed), version, article, current, reason);
-        if (Integer.valueOf(1).equals(current)) {
-            jdbc.update("UPDATE stories SET member_count = member_count + 1 WHERE id = ?",
-                    new UUID(0, storySeed));
-        }
+        UUID storyId = new UUID(0, storySeed);
+        jdbc.update("DELETE FROM story_memberships WHERE story_id=? AND article_id=?", storyId, article);
+        jdbc.update("""
+                INSERT INTO story_memberships(story_id,clustering_version_id,article_id,current_marker,
+                    assignment_reason,article_ref,article_input_fingerprint)
+                SELECT ?,?,?,?, ?,url_hash,url_hash FROM articles WHERE id=?
+                """, storyId,version,article,current,reason,article);
+        jdbc.update("""
+                MERGE INTO story_article_inputs(clustering_version_id,article_ref,article_input_fingerprint,effective_at,title_input_hash)
+                KEY(clustering_version_id,article_ref,article_input_fingerprint)
+                SELECT ?,url_hash,url_hash,first_seen_at,url_hash FROM articles WHERE id=?
+                """,version,article);
+        jdbc.update("UPDATE stories SET member_count=(SELECT COUNT(*) FROM story_memberships WHERE story_id=? AND current_marker=1) WHERE id=?",storyId,storyId);
     }
 
     private void seedProjectionCounts(long storySeed, int members, int sources, int independentReports) {

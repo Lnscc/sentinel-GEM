@@ -1,5 +1,20 @@
 # Story-Lebenszyklus und Verarbeitungsvertrag
 
+## Verfuegbarkeitsfenster
+
+GEM-131 begrenzt den Produktbestand auf die letzten 168 Stunden. Massgeblich ist
+`articles.first_seen_at` aus der Quellmeldung; spaetere Updates verlaengern diese
+Frist nicht. Die folgenden Korrektheits- und Erklaerbarkeitsgarantien gelten fuer
+den verfuegbaren Bestand, nicht fuer bereits bereinigte Historie. Historische
+Recherche, Replay und Backfill ausserhalb des Fensters sind vorerst entfallen.
+Stories ueber der Altersgrenze behalten ihre verbleibenden Mitglieder und einen
+gueltigen Vertreter. Snapshot-Zwischenstaende werden kuerzer aufbewahrt.
+
+Die Loeschung erfolgt konsistent und in begrenzten, wiederholbaren Transaktionen.
+Aktive Verarbeitung ist voruebergehend geschuetzt; abgebrochene Arbeit darf keine
+unbegrenzte Historie festhalten. Exakte Grenzen und eingeschraenkte Abfragen sind
+im jeweiligen API-Vertrag dokumentiert.
+
 ## Zweck und Geltungsbereich
 
 Dieses Dokument konkretisiert die fachliche Story-Definition aus `stories.md` zu einem

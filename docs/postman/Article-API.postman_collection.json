@@ -119,14 +119,14 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/articles?q=climate&domain=example.org&firstSeenFrom=2026-01-01T00:00:00Z&firstSeenTo=2027-01-01T00:00:00Z&theme=CLIMATE&signalType=GKG&direction=asc&offset=0&limit=20",
+              "raw": "{{baseUrl}}/articles?q=climate&domain=example.org&firstSeenFrom={{retainedFrom}}&firstSeenTo={{retainedTo}}&theme=CLIMATE&signalType=GKG&direction=asc&offset=0&limit=20",
               "host": ["{{baseUrl}}"],
               "path": ["articles"],
               "query": [
                 { "key": "q", "value": "climate" },
                 { "key": "domain", "value": "example.org" },
-                { "key": "firstSeenFrom", "value": "2026-01-01T00:00:00Z" },
-                { "key": "firstSeenTo", "value": "2027-01-01T00:00:00Z" },
+                { "key": "firstSeenFrom", "value": "{{retainedFrom}}" },
+                { "key": "firstSeenTo", "value": "{{retainedTo}}" },
                 { "key": "theme", "value": "CLIMATE" },
                 { "key": "signalType", "value": "GKG" },
                 { "key": "direction", "value": "asc" },
@@ -196,7 +196,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/stories/map-positions?from=2020-01-01T00:00:00Z&to=2030-01-01T00:00:00Z",
+              "raw": "{{baseUrl}}/stories/map-positions?hours=168",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -206,12 +206,8 @@
               ],
               "query": [
                 {
-                  "key": "from",
-                  "value": "2020-01-01T00:00:00Z"
-                },
-                {
-                  "key": "to",
-                  "value": "2030-01-01T00:00:00Z"
+                  "key": "hours",
+                  "value": "168"
                 }
               ]
             },
@@ -295,7 +291,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/stories/map-positions?from=9998-01-01T00:00:00Z&to=9999-01-01T00:00:00Z",
+              "raw": "{{baseUrl}}/stories/map-positions?hours=24&q=__gem131_missing_fixture__",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -305,12 +301,12 @@
               ],
               "query": [
                 {
-                  "key": "from",
-                  "value": "9998-01-01T00:00:00Z"
+                  "key": "hours",
+                  "value": "24"
                 },
                 {
-                  "key": "to",
-                  "value": "9999-01-01T00:00:00Z"
+                  "key": "q",
+                  "value": "__gem131_missing_fixture__"
                 }
               ]
             }
@@ -659,7 +655,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/stories?offset=100&limit=1&sort=priority&direction=desc&from=2020-01-01T00:00:00Z&to=2030-01-01T00:00:00Z&bounds=-180,-90,180,90",
+              "raw": "{{baseUrl}}/stories?offset=100&limit=1&sort=priority&direction=desc&hours=168&bounds=-180,-90,180,90",
               "host": ["{{baseUrl}}"],
               "path": ["stories"],
               "query": [
@@ -667,9 +663,8 @@
                 { "key": "limit", "value": "1" },
                 { "key": "sort", "value": "priority" },
                 { "key": "direction", "value": "desc" },
-                { "key": "from", "value": "2020-01-01T00:00:00Z" },
-                { "key": "to", "value": "2030-01-01T00:00:00Z" },
-                { "key": "bounds", "value": "-180,-90,180,90" }
+                { "key": "bounds", "value": "-180,-90,180,90" },
+                { "key": "hours", "value": "168" }
               ]
             },
             "description": "Laedt eine reale lokalisierte Story ausserhalb der ersten 100 Ergebnisse und leitet daraus Suchbegriff und Kartenausschnitte fuer die folgenden Vertragstests ab."
@@ -717,7 +712,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/stories?offset=0&limit={{pageLimit}}&sort=priority&direction=desc&from=2020-01-01T00:00:00Z&to=2030-01-01T00:00:00Z&q={{storyQuery}}&bounds={{storyBounds}}",
+              "raw": "{{baseUrl}}/stories?offset=0&limit={{pageLimit}}&sort=priority&direction=desc&hours=168&q={{storyQuery}}&bounds={{storyBounds}}",
               "host": ["{{baseUrl}}"],
               "path": ["stories"],
               "query": [
@@ -725,10 +720,9 @@
                 { "key": "limit", "value": "{{pageLimit}}" },
                 { "key": "sort", "value": "priority" },
                 { "key": "direction", "value": "desc" },
-                { "key": "from", "value": "2020-01-01T00:00:00Z" },
-                { "key": "to", "value": "2030-01-01T00:00:00Z" },
                 { "key": "q", "value": "{{storyQuery}}" },
-                { "key": "bounds", "value": "{{storyBounds}}" }
+                { "key": "bounds", "value": "{{storyBounds}}" },
+                { "key": "hours", "value": "168" }
               ]
             },
             "description": "Liefert nicht abgeloeste Stories der serverseitig konfigurierten Clustering-Version. priority sortiert nach unabhaengigen Berichten und Aktualitaet; Artikel- und Quellenanzahl bleiben separat sichtbar. from ist inklusiv, to exklusiv; Story-Intervalle muessen den Zeitraum ueberlappen. q sucht ohne Beachtung der Grossschreibung in Titel, repraesentativer Domain und primaerem Ort. domain trifft exakt eine Artikeldomain eines aktuellen Story-Mitglieds. country und region treffen exakt die gelieferten Kennungen des primaeren Story-Orts. bounds enthaelt west,south,east,north und unterstuetzt den Datumsmeridian. Alle Filter wirken vor total, Sortierung und Pagination."
@@ -772,7 +766,7 @@
                   "    pm.expect(story.representativeArticle).to.have.all.keys('id', 'canonicalUrl', 'domain', 'firstSeenAt', 'title', 'publishedAt', 'mainImageUrl');",
                   "    pm.expect(story.memberCount).to.be.a('number').and.at.least(0);",
                   "    pm.expect(story.sourceCount).to.be.a('number').and.at.least(0).and.at.most(story.memberCount);",
-                  "    pm.expect(new Date(story.effectiveTo).getTime()).to.be.at.least(new Date('2020-01-01T00:00:00Z').getTime());",
+                  "    pm.expect(new Date(story.effectiveTo).getTime()).to.be.at.least(Date.parse(pm.response.headers.get('X-Data-Available-From')));",
                   "    pm.expect(new Date(story.effectiveFrom).getTime()).to.be.below(new Date('2030-01-01T00:00:00Z').getTime());",
                   "  });",
                   "});",
@@ -790,7 +784,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/stories?offset=0&limit=100&sort=priority&direction=desc&from=2020-01-01T00:00:00Z&to=2030-01-01T00:00:00Z&q={{storyQuery}}&bounds={{storyAntimeridianBounds}}",
+              "raw": "{{baseUrl}}/stories?offset=0&limit=100&sort=priority&direction=desc&hours=168&q={{storyQuery}}&bounds={{storyAntimeridianBounds}}",
               "host": ["{{baseUrl}}"],
               "path": ["stories"],
               "query": [
@@ -798,10 +792,9 @@
                 { "key": "limit", "value": "100" },
                 { "key": "sort", "value": "priority" },
                 { "key": "direction", "value": "desc" },
-                { "key": "from", "value": "2020-01-01T00:00:00Z" },
-                { "key": "to", "value": "2030-01-01T00:00:00Z" },
                 { "key": "q", "value": "{{storyQuery}}" },
-                { "key": "bounds", "value": "{{storyAntimeridianBounds}}" }
+                { "key": "bounds", "value": "{{storyAntimeridianBounds}}" },
+                { "key": "hours", "value": "168" }
               ]
             },
             "description": "Prueft einen west-groesser-als-ost Kartenausschnitt ueber die Datumsgrenze mit dem vorbereiteten Treffer."
@@ -1046,7 +1039,9 @@
               "raw": "{{baseUrl}}/articles/domains/top?limit={{aggregateLimit}}",
               "host": ["{{baseUrl}}"],
               "path": ["articles", "domains", "top"],
-              "query": [{ "key": "limit", "value": "{{aggregateLimit}}" }]
+              "query": [
+                { "key": "limit", "value": "{{aggregateLimit}}" }
+              ]
             }
           },
           "event": [
@@ -1071,7 +1066,9 @@
               "raw": "{{baseUrl}}/articles/themes/top?limit={{aggregateLimit}}",
               "host": ["{{baseUrl}}"],
               "path": ["articles", "themes", "top"],
-              "query": [{ "key": "limit", "value": "{{aggregateLimit}}" }]
+              "query": [
+                { "key": "limit", "value": "{{aggregateLimit}}" }
+              ]
             }
           },
           "event": [
@@ -1215,7 +1212,9 @@
               "raw": "{{baseUrl}}/articles?direction=sideways",
               "host": ["{{baseUrl}}"],
               "path": ["articles"],
-              "query": [{ "key": "direction", "value": "sideways" }]
+              "query": [
+                { "key": "direction", "value": "sideways" }
+              ]
             }
           },
           "event": [
@@ -1363,6 +1362,109 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Artikelzeitraum vor Aufbewahrungsgrenze",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/articles?firstSeenFrom=2000-01-01T00:00:00Z"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Expected status', () => pm.response.to.have.status(400));",
+              "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Stories - relativer Zeitraum mit Serverzeit",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stories?hours=168"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Expected status', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Stories - mehr als sieben Tage",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stories?hours=169"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Expected status', () => pm.response.to.have.status(400));",
+              "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Stories - hours und from nicht kombinieren",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/stories?hours=24&from={{retainedFrom}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Expected status', () => pm.response.to.have.status(400));",
+              "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const retainedTo = Date.now() - 1000;",
+          "pm.variables.set('retainedTo', new Date(retainedTo).toISOString());",
+          "pm.variables.set('retainedFrom', new Date(retainedTo - 86400000).toISOString());"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Seven-day availability is explicit', () => {",
+          "  pm.expect(pm.response.headers.get('X-Data-Retention-Hours')).to.eql('168');",
+          "  const from = Date.parse(pm.response.headers.get('X-Data-Available-From'));",
+          "  const to = Date.parse(pm.response.headers.get('X-Data-Available-To'));",
+          "  pm.expect(Number.isFinite(from) && Number.isFinite(to)).to.eql(true);",
+          "  pm.expect(to - from).to.eql(168 * 3600000);",
+          "});"
+        ]
+      }
     }
   ]
 }

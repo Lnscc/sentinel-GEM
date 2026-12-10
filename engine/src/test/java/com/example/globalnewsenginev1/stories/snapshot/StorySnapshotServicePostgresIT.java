@@ -6,6 +6,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -76,6 +78,45 @@ class StorySnapshotServicePostgresIT {
             new JdbcTemplate(adminDataSource)
                     .execute("DROP SCHEMA IF EXISTS " + schemaName + " CASCADE");
         }
+    }
+
+    @Test
+    void snapshotWindowUsesFirstSeenAndCannotBeRenewedByAnUpdate() {
+        insertReadyInput(VERSION_24, "a", vector(1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24, "b", vector(1, 0), effectiveAt, null);
+        Instant cutoff = clock.instant().minus(Duration.ofDays(7));
+        jdbc.update("UPDATE articles SET first_seen_at = ?, updated_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(cutoff.minusSeconds(1)), java.sql.Timestamp.from(clock.instant()),
+                ref("a"));
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(cutoff), ref("b"));
+        var repository = new StorySnapshotRepository(jdbc);
+        assertThat(repository.findSnapshotInputs(versionId(VERSION_24), watermark, cutoff))
+                .extracting(StorySnapshotRepository.SnapshotInput::articleRef)
+                .containsExactly(ref("b"));
+        assertThat(repository.findIncrementalSnapshotInputs(versionId(VERSION_24), watermark, 500, cutoff))
+                .extracting(StorySnapshotRepository.SnapshotInput::articleRef)
+                .containsExactly(ref("b"));
+    }
+
+    @Test
+    void incrementalPublicationDoesNotRequireAlreadyExpiredMembers() {
+        jdbc.update("UPDATE story_clustering_versions SET status='ACTIVE',updated_at=CURRENT_TIMESTAMP WHERE version_key=?",
+                VERSION_24);
+        insertReadyInput(VERSION_24, "a", vector(1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24, "b", vector(1, 0), effectiveAt, null);
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(clock.instant().minus(Duration.ofDays(6))), ref("a"));
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(clock.instant().minus(Duration.ofDays(1))), ref("b"));
+        assertThat(service().processBackfill(watermark, 1).succeededVersions()).isOne();
+        clock = Clock.fixed(clock.instant().plus(Duration.ofDays(2)), ZoneOffset.UTC);
+        var result = service().processIncremental(1);
+        assertThat(result.failedVersions()).isZero();
+        assertThat(result.succeededVersions()).isOne();
+        long snapshot = jdbc.queryForObject("SELECT MAX(id) FROM story_snapshots", Long.class);
+        assertThat(jdbc.queryForList("SELECT article_ref FROM story_snapshot_members WHERE snapshot_id = ?",
+                String.class, snapshot)).containsExactly(ref("b"));
     }
 
     @Test
@@ -599,8 +640,128 @@ class StorySnapshotServicePostgresIT {
                 String.class, running.run().id())).isEqualTo("RUNNING");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans={false,true})
+    void nativeCompactionStillFinishesBeyondSevenDaysAndKeepsProtectedPublications(boolean partiallyPrepared) {
+        var failed=prepareSupersededFailedRetentionCandidate();
+        long version=versionId(VERSION_24_ELIGIBILITY);
+        jdbc.update("""
+                INSERT INTO story_clustering_version_status_history
+                  (clustering_version_id,previous_status,new_status,reason,changed_at)
+                SELECT ?, 'ACTIVE','RETIRED','Protected release basis',published_at
+                FROM story_publish_commits
+                """,version);
+        for(int publication=0;publication<3;publication++) {
+            advance(Duration.ofMinutes(1));
+            assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        }
+        List<Long> protectedSnapshots=jdbc.queryForList("SELECT snapshot_id FROM story_publish_commits ORDER BY id",Long.class);
+        assertThat(protectedSnapshots).hasSize(4); // release basis plus the three most recent publications
+        if(partiallyPrepared) {
+            var prepared=retention(1).compactBatch(version,clock.instant().plusSeconds(1));
+            assertThat(prepared.snapshotId()).isEqualTo(failed.snapshot().id());
+            assertThat(prepared.removedMembers()).isZero();
+            assertThat(new StorySnapshotRetentionPreparation(jdbc).isComplete(failed.snapshot().id())).isFalse();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_retention_preparation WHERE snapshot_id=?",
+                    Integer.class,failed.snapshot().id())).isOne();
+        }
+        advance(Duration.ofDays(8));
+        assertThat(failed.snapshot().watermark()).isBefore(clock.instant().minus(Duration.ofDays(7)));
+        StorySnapshotRetention.Batch completed=null;
+        for(int attempt=0;attempt<20;attempt++) {
+            var batch=retention(1).compactBatch(version,clock.instant().plusSeconds(1));
+            assertThat(batch).isNotNull();
+            assertThat(batch.snapshotId()).isEqualTo(failed.snapshot().id());
+            if(batch.complete()) { completed=batch; break; }
+        }
+        assertThat(completed).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id=?",
+                Integer.class,failed.snapshot().id())).isZero();
+        assertThat(jdbc.queryForObject("SELECT cardinality(article_id_deltas) FROM story_snapshot_retention WHERE snapshot_id=?",
+                Integer.class,failed.snapshot().id())).isEqualTo(2);
+        for(long protectedSnapshot:protectedSnapshots) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id=?",
+                    Integer.class,protectedSnapshot)).isEqualTo(3);
+            assertThat(new StorySnapshotRepository(jdbc).isCompacted(protectedSnapshot)).isFalse();
+        }
+        assertThat(retention(1).compactBatch(version,clock.instant().plusSeconds(1))).isNull();
+    }
+
     @Test
-    void retentionPrioritizesPublishedHistoryThenFinishesAnAlreadyStartedFailedArchive() {
+    void legacyArticleSetBackfillResumesACommittedPageBeyondSevenDays() {
+        activateIncrementalVersion();
+        insertReadyInput(VERSION_24_ELIGIBILITY,"a",vector(1,0),effectiveAt,null);
+        insertReadyInput(VERSION_24_ELIGIBILITY,"b",vector(0,1),effectiveAt,null);
+        long version=versionId(VERSION_24_ELIGIBILITY);
+        OffsetDateTime old=OffsetDateTime.now(ZoneOffset.UTC).minusDays(8);
+        long snapshot=jdbc.queryForObject("""
+                INSERT INTO story_snapshots(clustering_version_id,snapshot_key,snapshot_watermark,snapshot_input_hash,created_at)
+                VALUES(?,?,?,?,?) RETURNING id
+                """,Long.class,version,"d".repeat(64),old,"e".repeat(64),old);
+        jdbc.update("""
+                INSERT INTO story_snapshot_members(snapshot_id,clustering_version_id,article_input_id,article_ref,
+                  article_input_fingerprint,embedding_artifact_id,vector_hash,normalized_title)
+                SELECT ?,input.clustering_version_id,input.id,input.article_ref,input.article_input_fingerprint,
+                  input.embedding_artifact_id,artifact.vector_hash,input.normalized_title
+                FROM story_article_inputs input JOIN story_embedding_artifacts artifact ON artifact.id=input.embedding_artifact_id
+                WHERE input.clustering_version_id=?
+                """,snapshot,version);
+        jdbc.update("""
+                INSERT INTO story_processing_runs(run_key,clustering_version_id,snapshot_id,run_mode,status,fencing_token,
+                  started_at,completed_at)
+                VALUES(?,?,?,'INCREMENTAL','SUCCEEDED',1,?,?)
+                ""","f".repeat(64),version,snapshot,old,old);
+        var manager=new DataSourceTransactionManager(dataSource);
+        var sets=new SnapshotArticleSets(jdbc);
+        new TransactionTemplate(manager).executeWithoutResult(status -> {
+            new StorySnapshotRepository(jdbc).lockVersion(version);
+            assertThat(sets.prepareBatch(snapshot,1)).isFalse();
+        });
+        assertThat(sets.isComplete(snapshot)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_article_set_chunks WHERE snapshot_id=?",
+                Integer.class,snapshot)).isOne();
+        new SnapshotArticleSetBackfill(jdbc,manager).prepareLegacySets();
+        assertThat(sets.isComplete(snapshot)).isTrue();
+        assertThat(sets.articleIdDeltas(snapshot)).hasSize(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id=?",
+                Integer.class,snapshot)).isEqualTo(2);
+    }
+
+    @Test
+    void retentionProcessesOldestFailureWhileNewPublicationsContinue() {
+        var failed = prepareSupersededFailedRetentionCandidate();
+        long published = jdbc.queryForObject("SELECT snapshot_id FROM story_publish_commits", Long.class);
+        for (int run = 0; run < 3; run++) {
+            advance(Duration.ofMinutes(1));
+            assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        }
+        // A later failed retry must not renew this snapshot's FIFO position.
+        jdbc.update("UPDATE story_processing_runs SET started_at=?,completed_at=? WHERE id=?",
+                java.sql.Timestamp.from(clock.instant()),java.sql.Timestamp.from(clock.instant()),failed.run().id());
+        long version = versionId(VERSION_24_ELIGIBILITY);
+        StorySnapshotRetention.Batch completed = null;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            // Every maintenance step competes with more eligible successful history.
+            advance(Duration.ofMinutes(1));
+            assertThat(service().processIncremental(1).succeededVersions()).isOne();
+            var batch = retention(1).compactBatch(version, clock.instant().plusSeconds(1));
+            assertThat(batch).isNotNull();
+            assertThat(batch.snapshotId()).isEqualTo(failed.snapshot().id());
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_retention WHERE snapshot_id=?",
+                    Integer.class, published)).isZero();
+            if (batch.complete()) {
+                completed = batch;
+                break;
+            }
+        }
+        assertThat(completed).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id=?",
+                Integer.class, failed.snapshot().id())).isZero();
+        assertThat(firstCompaction(retention(1), version).snapshotId()).isEqualTo(published);
+    }
+
+    @Test
+    void alreadyStartedPreparationKeepsPriorityOverAnOlderFailure() {
         var failed = prepareSupersededFailedRetentionCandidate();
         long published = jdbc.queryForObject("SELECT snapshot_id FROM story_publish_commits", Long.class);
         for (int run = 0; run < 3; run++) {
@@ -608,17 +769,37 @@ class StorySnapshotServicePostgresIT {
             assertThat(service().processIncremental(1).succeededVersions()).isOne();
         }
         long version = versionId(VERSION_24_ELIGIBILITY);
-        var first = firstCompaction(retention(1), version);
-        assertThat(first.snapshotId()).isEqualTo(published);
-        assertThat(first.complete()).isTrue();
-        var startedFailure = firstCompaction(retention(1), version);
-        assertThat(startedFailure.snapshotId()).isEqualTo(failed.snapshot().id());
-        assertThat(startedFailure.complete()).isFalse();
-        advance(Duration.ofMinutes(1));
-        assertThat(service().processIncremental(1).succeededVersions()).isOne();
-        // A new eligible publication must not restart archive preparation ahead of the open batch.
-        assertThat(retention(1).compactBatch(version, clock.instant().plusSeconds(1)).snapshotId())
-                .isEqualTo(failed.snapshot().id());
+        new TransactionTemplate(new DataSourceTransactionManager(dataSource)).executeWithoutResult(status -> {
+            new StorySnapshotRepository(jdbc).lockVersion(version);
+            new StorySnapshotRetentionPreparation(jdbc).prepareBatch(published);
+        });
+        var chosen = retention(1).compactBatch(version, clock.instant().plusSeconds(1));
+        assertThat(chosen).isNotNull();
+        assertThat(chosen.snapshotId()).isEqualTo(published);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_retention_preparation WHERE snapshot_id=?",
+                Integer.class, failed.snapshot().id())).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"PENDING","RUNNING"})
+    void anotherLiveRetryOnTheFailedSnapshotPreventsNativeCompaction(String retryStatus) {
+        var failed = prepareSupersededFailedRetentionCandidate();
+        var repository = new StorySnapshotRepository(jdbc);
+        var rules = repository.findActiveVersion().getFirst();
+        var retry = new TransactionTemplate(new DataSourceTransactionManager(dataSource)).execute(status -> {
+            repository.lockVersion(rules.id());
+            return repository.claimRun(rules, failed.snapshot(), StorySnapshotService.RunMode.BACKFILL,
+                    StorySnapshotCanonicalizer.runKey(rules.key(), failed.snapshot().inputHash(),
+                            StorySnapshotService.RunMode.BACKFILL, rules.pairRuleVersion()),
+                    clock.instant(), Duration.ofMinutes(30)).orElseThrow();
+        });
+        assertThat(retry.id()).isNotEqualTo(failed.run().id());
+        jdbc.update("UPDATE story_processing_runs SET status=? WHERE id=?",retryStatus,retry.id());
+        assertThat(retention(10).compactBatch(rules.id(),clock.instant().plusSeconds(1))).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_retention",Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_retention_preparation",Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id=?",
+                Integer.class,failed.snapshot().id())).isEqualTo(2);
     }
 
     @Test

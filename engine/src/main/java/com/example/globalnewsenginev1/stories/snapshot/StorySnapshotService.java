@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -144,6 +146,7 @@ public class StorySnapshotService {
     ) {
         validateVersion(version);
         Instant now = StorySnapshotCanonicalizer.normalizeWatermark(clock.instant());
+        Instant cutoff = now.minus(RetentionWindow.PERIOD);
         long loadStarted = System.nanoTime();
         PreparedWork work = snapshotTransaction.execute(status -> {
             repository.lockVersion(version.id());
@@ -151,13 +154,16 @@ public class StorySnapshotService {
                     version.id(), now, claimTimeout)) {
                 return PreparedWork.blocked();
             }
+            if (watermark.isBefore(cutoff) || watermark.isAfter(now)) {
+                throw new IllegalArgumentException("Snapshot watermark must be within the last 168 hours");
+            }
             Optional<StorySnapshotRepository.RetrySnapshot> retry =
                     repository.findRetryableSnapshot(
                             version.id(), mode, now, claimTimeout);
             // Freeze deferred replacements at their published input, including historical title changes.
             List<StorySnapshotRepository.SnapshotInput> inputs = mode == RunMode.INCREMENTAL
-                    ? repository.findIncrementalSnapshotInputs(version.id(), watermark, maxChangedArticles)
-                    : repository.findSnapshotInputs(version.id(), watermark);
+                    ? repository.findIncrementalSnapshotInputs(version.id(), watermark, maxChangedArticles, cutoff)
+                    : repository.findSnapshotInputs(version.id(), watermark, cutoff);
             retry = retry.filter(candidate -> candidate.snapshot().inputHash().equals(
                     StorySnapshotCanonicalizer.snapshotInputHash(
                             version.key(), candidate.snapshot().watermark(), inputs)));
@@ -203,7 +209,7 @@ public class StorySnapshotService {
                     ? repository.findChangedArticleRefs(work.snapshot().id())
                     : Set.of();
             var assignments = mode == RunMode.INCREMENTAL
-                    ? repository.findExistingAssignments(version.id())
+                    ? repository.findExistingAssignments(version.id(), cutoff)
                     : List.<StorySnapshotRepository.ExistingAssignment>of();
             List<StorySnapshotRepository.SnapshotInput> frozenInputs = mode == RunMode.INCREMENTAL
                     ? snapshotTransaction.execute(status -> repository.loadIncrementalSnapshotInputs(
@@ -228,8 +234,8 @@ public class StorySnapshotService {
             long compareNanos = System.nanoTime() - compareStarted;
             long publishStarted = System.nanoTime();
             StoryPublisher.Plan plan = mode == RunMode.INCREMENTAL
-                    ? publisher.prepare(work.snapshot(), partition, changedArticleRefs)
-                    : publisher.prepare(work.snapshot(), partition);
+                    ? publisher.prepare(work.snapshot(), partition, changedArticleRefs, now.minus(RetentionWindow.PERIOD))
+                    : publisher.prepare(work.snapshot(), partition, null, now.minus(RetentionWindow.PERIOD));
             StoryPublisher.Result published = transaction.execute(status -> {
                 Instant publishedAt =
                         StorySnapshotCanonicalizer.normalizeWatermark(clock.instant());

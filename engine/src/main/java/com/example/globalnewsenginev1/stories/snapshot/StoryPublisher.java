@@ -1,5 +1,7 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
+import com.example.globalnewsenginev1.retention.RetentionWindow;
+
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -54,6 +56,13 @@ class StoryPublisher {
     Plan prepare(StorySnapshotRepository.Snapshot snapshot,
                  StoryPartitionService.Partition partition,
                  Set<String> processedArticleRefs) {
+        return prepare(snapshot, partition, processedArticleRefs,
+                snapshot.watermark().minus(RetentionWindow.PERIOD));
+    }
+
+    Plan prepare(StorySnapshotRepository.Snapshot snapshot,
+                 StoryPartitionService.Partition partition,
+                 Set<String> processedArticleRefs, Instant cutoff) {
         Set<String> affectedRefs = new HashSet<>();
         partition.components().forEach(component -> component.members().forEach(member ->
                 affectedRefs.add(member.articleRef())));
@@ -62,7 +71,7 @@ class StoryPublisher {
         Basis basis = transaction.execute(status -> {
             repository.lockVersion(snapshot.versionId());
             Set<UUID> scope = processedArticleRefs == null ? null : storyIds(snapshot.versionId(), affectedRefs);
-            return new Basis(stories(snapshot.versionId(), scope), memberships(snapshot.versionId(), scope),
+            return new Basis(stories(snapshot.versionId(), scope), memberships(snapshot.versionId(), scope, cutoff),
                     latestCommit(snapshot.versionId()));
         });
         basis.memberships().forEach(member -> affectedRefs.add(member.ref()));
@@ -84,7 +93,7 @@ class StoryPublisher {
         Set<String> processed = processedArticleRefs == null
                 ? inputs.stream().map(Input::ref).collect(java.util.stream.Collectors.toSet())
                 : Set.copyOf(processedArticleRefs);
-        return new Plan(snapshot, basis, inputs, partition, processed, processedArticleRefs != null);
+        return new Plan(snapshot, basis, inputs, partition, processed, processedArticleRefs != null, cutoff);
     }
 
     Result publish(Plan plan, StorySnapshotRepository.RunClaim run, Instant now, Duration lease) {
@@ -113,17 +122,19 @@ class StoryPublisher {
                 .map(Story::id).collect(java.util.stream.Collectors.toSet()) : null;
         if (latestCommit(snapshot.versionId()) != plan.basis().commitId()
                 || !stories(snapshot.versionId(), scope).equals(plan.basis().stories())
-                || !memberships(snapshot.versionId(), scope).equals(plan.basis().memberships())) {
+                || !memberships(snapshot.versionId(), scope, plan.cutoff()).equals(plan.basis().memberships())) {
             throw conflict("Published story basis changed during calculation");
         }
         if (Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (
-                    SELECT article_ref FROM story_memberships
-                    WHERE clustering_version_id = ? AND current_marker = 1
+                    SELECT membership.article_ref FROM story_memberships membership
+                    JOIN articles article ON article.id = membership.article_id
+                    WHERE membership.clustering_version_id = ? AND membership.current_marker = 1
+                      AND article.first_seen_at >= ?
                     EXCEPT
                     SELECT article_ref FROM story_snapshot_members WHERE snapshot_id = ?
                 )
-                """, Boolean.class, snapshot.versionId(), snapshot.id()))) {
+                """, Boolean.class, snapshot.versionId(), ts(plan.cutoff()), snapshot.id()))) {
             throw conflict("Snapshot omits a current member; create a fresh snapshot");
         }
 
@@ -382,15 +393,21 @@ class StoryPublisher {
                 rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant()));
     }
 
-    List<Membership> memberships(long versionId) { return memberships(versionId, null); }
+    List<Membership> memberships(long versionId) { return memberships(versionId, null, null); }
 
-    private List<Membership> memberships(long versionId, Set<UUID> scope) {
+    private List<Membership> memberships(long versionId, Set<UUID> scope, Instant cutoff) {
         if (scope != null && scope.isEmpty()) return List.of();
+        Map<String, Object> parameters = new HashMap<>();
+        parameters.put("version", versionId);
+        if (scope != null) parameters.put("scope", new SqlArrayValue("uuid", scope.toArray()));
+        if (cutoff != null) parameters.put("cutoff", ts(cutoff));
         return new NamedParameterJdbcTemplate(jdbc).query("""
                 SELECT id, story_id, article_ref, article_input_fingerprint FROM story_memberships
                 WHERE clustering_version_id = :version AND current_marker = 1
-                """ + (scope == null ? "" : " AND story_id = ANY (:scope)") + " ORDER BY article_ref",
-                scope == null ? Map.of("version", versionId) : Map.of("version", versionId, "scope", new SqlArrayValue("uuid", scope.toArray())), (rs, row) -> new Membership(rs.getLong("id"), rs.getObject("story_id", UUID.class),
+                """ + (scope == null ? "" : " AND story_id = ANY (:scope)")
+                + (cutoff == null ? "" : " AND EXISTS (SELECT 1 FROM articles article "
+                    + "WHERE article.id = story_memberships.article_id AND article.first_seen_at >= :cutoff)")
+                + " ORDER BY article_ref", parameters, (rs, row) -> new Membership(rs.getLong("id"), rs.getObject("story_id", UUID.class),
                 rs.getString("article_ref"), rs.getString("article_input_fingerprint")));
     }
 
@@ -473,6 +490,7 @@ class StoryPublisher {
                  Instant createdAt, String usability) { }
     record Basis(List<Story> stories, List<Membership> memberships, long commitId) { }
     record Plan(StorySnapshotRepository.Snapshot snapshot, Basis basis, List<Input> inputs,
-                StoryPartitionService.Partition partition, Set<String> processedArticleRefs, boolean incremental) { }
+                StoryPartitionService.Partition partition, Set<String> processedArticleRefs, boolean incremental,
+                Instant cutoff) { }
     record Result(String outcome, int changed, int skipped, Map<String, Long> counts) { }
 }

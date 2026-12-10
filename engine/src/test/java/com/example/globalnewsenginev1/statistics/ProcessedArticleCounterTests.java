@@ -23,6 +23,7 @@ class ProcessedArticleCounterTests {
         var jdbc = new JdbcTemplate(source);
         jdbc.execute("CREATE TABLE story_snapshot_members(snapshot_id BIGINT, clustering_version_id BIGINT, article_input_id BIGINT)");
         jdbc.execute("CREATE TABLE story_article_inputs(id BIGINT, article_id BIGINT)");
+        jdbc.execute("CREATE TABLE articles(id BIGINT PRIMARY KEY, first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP)");
         jdbc.execute("CREATE TABLE story_snapshots(id BIGINT, clustering_version_id BIGINT)");
         jdbc.execute("CREATE TABLE story_snapshot_article_sets(snapshot_id BIGINT PRIMARY KEY, article_ids BYTEA)");
         jdbc.execute("CREATE TABLE story_snapshot_retention(snapshot_id BIGINT, article_id_deltas BIGINT ARRAY, completed_at TIMESTAMP WITH TIME ZONE)");
@@ -50,6 +51,7 @@ class ProcessedArticleCounterTests {
                     snapshot, snapshot, snapshot);
             jdbc.update("INSERT INTO story_processing_runs VALUES (?, 1, 'SUCCEEDED', '2026-11-27T08:00:00Z')", snapshot);
         }
+        jdbc.update("INSERT INTO articles(id) VALUES (10),(20),(30),(40),(99)");
         var from = Timestamp.from(Instant.parse("2026-11-27T00:00:00Z"));
         var to = Timestamp.from(Instant.parse("2026-11-28T00:00:00Z"));
         assertThat(ProcessedArticleCounter.count(jdbc, 1, from, to)).isEqualTo(4);
@@ -66,6 +68,10 @@ class ProcessedArticleCounterTests {
         assertThat(ProcessedArticleCounter.count(jdbc, 1,
                 Timestamp.from(Instant.parse("2026-11-29T00:00:00Z")),
                 Timestamp.from(Instant.parse("2026-11-30T00:00:00Z")))).isZero();
+        jdbc.update("UPDATE articles SET first_seen_at='2026-11-01T00:00:00Z' WHERE id=40");
+        assertThat(ProcessedArticleCounter.count(jdbc, 1, from, to,
+                Timestamp.from(Instant.parse("2026-11-26T00:00:00Z")))).isEqualTo(3);
+
     }
 
     @Test
@@ -73,6 +79,7 @@ class ProcessedArticleCounterTests {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:prepared-" + System.nanoTime() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         var jdbc = new JdbcTemplate(source);
+        jdbc.execute("CREATE TABLE articles(id BIGINT PRIMARY KEY, first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP)");
         jdbc.execute("CREATE TABLE story_snapshots(id BIGINT PRIMARY KEY)");
         jdbc.execute("CREATE TABLE story_snapshot_article_sets(snapshot_id BIGINT PRIMARY KEY, article_ids BYTEA)");
         jdbc.execute("CREATE TABLE story_processing_runs(snapshot_id BIGINT, clustering_version_id BIGINT, status TEXT, completed_at TIMESTAMP WITH TIME ZONE)");
@@ -99,6 +106,7 @@ class ProcessedArticleCounterTests {
         expected.add(-1L);
         expected.add(0L);
         expected.add(Long.MAX_VALUE);
+        for (Long retained : expected) jdbc.update("INSERT INTO articles(id) VALUES (?)", retained);
         var from = Timestamp.from(Instant.parse("2026-11-01T00:00:00Z").plusSeconds(90 * 60));
         var to = Timestamp.from(Instant.parse("2026-12-02T00:00:00Z"));
         assertThat(ProcessedArticleCounter.count(jdbc, 1, from, to)).isEqualTo(expected.size());

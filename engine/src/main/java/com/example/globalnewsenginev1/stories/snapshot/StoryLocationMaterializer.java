@@ -17,10 +17,10 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Component
-class StoryLocationMaterializer {
+public class StoryLocationMaterializer {
     private final JdbcTemplate jdbc;
 
-    StoryLocationMaterializer(JdbcTemplate jdbc) {
+    public StoryLocationMaterializer(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
@@ -28,7 +28,7 @@ class StoryLocationMaterializer {
         refresh(versionId, null);
     }
 
-    void refresh(long versionId, Set<UUID> storyIds) {
+    public void refresh(long versionId, Set<UUID> storyIds) {
         if (storyIds != null && storyIds.isEmpty()) return;
         NamedParameterJdbcTemplate scopedJdbc = new NamedParameterJdbcTemplate(jdbc);
         MapSqlParameterSource parameters = new MapSqlParameterSource("versionId", versionId);

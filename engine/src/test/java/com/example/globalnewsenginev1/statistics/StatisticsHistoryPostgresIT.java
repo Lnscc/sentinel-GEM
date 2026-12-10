@@ -66,6 +66,7 @@ class StatisticsHistoryPostgresIT {
         try (var connection = source.getConnection()) {
             ScriptUtils.executeSqlScript(connection, new FileSystemResource(script));
         }
+        jdbc.execute("ALTER TABLE articles ADD COLUMN first_seen_at TIMESTAMP WITH TIME ZONE DEFAULT TIMESTAMP WITH TIME ZONE '2026-11-27 12:00:00+00'");
     }
 
     @AfterAll
