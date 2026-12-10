@@ -78,7 +78,7 @@
       "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
         "pm.test('Status ist 200', () => pm.response.to.have.status(200));",
         "pm.test('Antwort bleibt unter der Gatewayfrist', () => pm.expect(pm.response.responseTime).to.be.below(60000));",
-        "pm.test('Zeitraumbezüge bleiben erhalten', () => { const body = pm.response.json(); pm.expect(Date.parse(body.period.from)).to.eql(Date.parse('2026-11-01T00:00:00Z')); pm.expect(Date.parse(body.period.to)).to.eql(Date.parse('2026-11-02T00:00:00Z')); body.metrics.filter(m => m.scope === 'PERIOD').forEach(m => { pm.expect(m.from).to.eql(body.period.from); pm.expect(m.to).to.eql(body.period.to); }); });"
+        "pm.test('Explizite Zeitraumgrenzen bleiben erhalten', () => { const body = pm.response.json(); pm.expect(Date.parse(body.period.from)).to.eql(Date.parse(pm.variables.get('retainedFrom'))); pm.expect(Date.parse(body.period.to)).to.eql(Date.parse(pm.variables.get('retainedTo'))); body.metrics.filter(m => m.scope === 'PERIOD').forEach(m => { pm.expect(m.from).to.eql(body.period.from); pm.expect(m.to).to.eql(body.period.to); }); });"
       ] } }]
     },
     {
@@ -93,7 +93,7 @@
         { "name": "Mehrdeutiger Zeitraum", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?hours=24&from=2026-11-18T00:00:00Z" } },
         { "name": "Ungültiger Zeitstempel", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=invalid" } },
         { "name": "Leerer Zeitstempel", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=" } },
-        { "name": "Umgekehrte Grenzen", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-11-02T00:00:00Z&to=2026-11-01T00:00:00Z" } },
+        { "name": "Umgekehrte Grenzen", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from={{retainedTo}}&to={{retainedFrom}}" } },
         { "name": "Zeitraum größer als 7 Tage", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z" } },
         { "name": "Zukunftszeitraum", "request": { "method": "GET", "url": "{{baseUrl}}/statistics?to=2999-01-01T00:00:00Z" } }
       ]

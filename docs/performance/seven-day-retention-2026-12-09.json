@@ -1,6 +1,6 @@
 {
   "status": "local_copy_verified",
-  "updatedAtUtc": "2026-12-10T18:12:25.863000+00:00",
+  "updatedAtUtc": "2026-12-10T19:02:59.880778+00:00",
   "issue": "GEM-131",
   "baseRevision": "98f3b240e7e6c048a7ef73ed4e96f8bc63008904",
   "integration": "Measurements captured from uncommitted working tree. User subsequently authorized committing and pushing GEM-131 to main; clean integration verification and remote ancestry are recorded in Linear after push. No production deployment authorized.",
@@ -10,8 +10,9 @@
     "engine/src/main/java/com/example/globalnewsenginev1/stories/retention/DataRetentionJob.java": "b4a11d2a1f17da1b92a9bc583b4e4e3cf39dd839fe8b5fe8a5296705242b7f4a",
     "engine/src/main/java/com/example/globalnewsenginev1/retention/RetentionWindow.java": "e47335af0f0bda4948a34e8c0507bb524bfef6a14e858c7b945397fa87b7797c",
     "engine/src/main/java/db/migration/V46__allow_bounded_data_retention.java": "b32650e34ba5c59790c5b75c3ca215991daa6212975312d96b90e3c4f5475d1a",
-    "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotRetention.java": "5c7f96272fbfc84fd0dec18ae5f2d821348429f52615bf76aa2c1ff4b20e96aa",
-    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "44768814cf411de9b895a70787671739b4983b7787bdf17c6636b9822014383f"
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotRetention.java": "43ed2421b6e702ee00247f6d889d1b3604dc7d3bfbb91386ad437aac5290e79c",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "44768814cf411de9b895a70787671739b4983b7787bdf17c6636b9822014383f",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/SnapshotArticleSetBackfill.java": "e2d0fc93b2e9c48827a22ce306afabf5697e8b886e38fd4f678602f1560f1db4"
   },
   "sourceCaptureManifest": {
     "source": "Consistent pg_dump snapshot of active gne, not offline archive",
@@ -1777,5 +1778,45 @@
     "monitorBuild": "passed; existing chunk-size warning",
     "ciTestDefaultCorrection": "DataRetentionPostgresIT now uses localhost5432/gne and standard gne fixture credentials, so CI does not silently skip its18 cases."
   },
-  "integrationEvidenceLocation": "Linear GEM-131 will record the confirmed remote main commit and CI result after authorized protected integration."
+  "integrationEvidenceLocation": "Linear GEM-131 will record the confirmed remote main commit and CI result after authorized protected integration.",
+  "sourceCodeSha256AtReplay": {
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/retention/DataRetentionService.java": "c24a60a0ba4e34c3d06b088bfd2d65ddcc44aaf8a35653822fe3ce7e298c525c",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/retention/DataRetentionJob.java": "b4a11d2a1f17da1b92a9bc583b4e4e3cf39dd839fe8b5fe8a5296705242b7f4a",
+    "engine/src/main/java/com/example/globalnewsenginev1/retention/RetentionWindow.java": "e47335af0f0bda4948a34e8c0507bb524bfef6a14e858c7b945397fa87b7797c",
+    "engine/src/main/java/db/migration/V46__allow_bounded_data_retention.java": "b32650e34ba5c59790c5b75c3ca215991daa6212975312d96b90e3c4f5475d1a",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotRetention.java": "5c7f96272fbfc84fd0dec18ae5f2d821348429f52615bf76aa2c1ff4b20e96aa",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "44768814cf411de9b895a70787671739b4983b7787bdf17c6636b9822014383f"
+  },
+  "postReviewLegacyEligibilityFix": {
+    "recordedAtUtc": "2026-12-10T19:02:59.880778+00:00",
+    "reviewedHead": "468bd915c9fa2345318b64da68d1a0fe92ef26d0",
+    "finding": "https://github.com/Lnscc/sentinel-GEM/pull/37#discussion_r4877509626",
+    "change": "Remove the lower seven-day age bounds from native compaction and legacy article-set backfill. The existing jobs must still drain older snapshots while the replacement data-retention job defaults off. Recent publications/release basis and SQL/TX budgets unchanged.",
+    "sourceBeforeSha256": {
+      "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotRetention.java": "5c7f96272fbfc84fd0dec18ae5f2d821348429f52615bf76aa2c1ff4b20e96aa",
+      "engine/src/main/java/com/example/globalnewsenginev1/stories/snapshot/SnapshotArticleSetBackfill.java": "4c58b8a5bc43f6f7d4624e457cfdc67cba77e6746ec4d3ded2c3218aad0fe78f",
+      "engine/src/test/java/com/example/globalnewsenginev1/stories/snapshot/StorySnapshotServicePostgresIT.java": "ccadf8513120a60b7528f13f8cdc595d7c6e757d4d036ee0f444aa8d0edbc4e0"
+    },
+    "regressionReports": [
+      {
+        "suite": "com.example.globalnewsenginev1.stories.snapshot.StorySnapshotServicePostgresIT",
+        "tests": 57,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 115.366
+      },
+      {
+        "suite": "com.example.globalnewsenginev1.stories.snapshot.StorySnapshotRetentionTests",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "seconds": 3.953
+      }
+    ],
+    "newCases": "Eight-day-old failed snapshot compacts from scratch and partially committed preparation; three recent commits/release basis stay protected. Real-clock eight-day-old article-set backfill resumes a committed page.",
+    "timingScope": "Native throughput/14-day timings predate this eligibility extension. Their eligible fixture states were within seven days, and full replay cleanup had removed older states; timings were not rerun. Old backlog eligibility is covered by the new PostgreSQL regressions.",
+    "postmanCiCorrection": "First CI passed Maven verification but one of47 statistics assertions still expected fixed November dates. It now checks requested retainedFrom/retainedTo variables; reversed range uses the same dynamic retained window. JSON valid; actual Newman rerun required in CI."
+  }
 }

@@ -1,7 +1,5 @@
 package com.example.globalnewsenginev1.stories.snapshot;
 
-import com.example.globalnewsenginev1.retention.RetentionWindow;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -159,7 +157,6 @@ class StorySnapshotRetention {
                 LEFT JOIN story_snapshot_retention archive ON archive.snapshot_id = run.snapshot_id
                 LEFT JOIN story_snapshot_retention_preparation preparation ON preparation.snapshot_id = run.snapshot_id
                 WHERE run.clustering_version_id = ? AND run.run_mode = 'INCREMENTAL'
-                  AND snapshot.created_at >= ?
                   AND run.completed_at < ?
                   AND archive.completed_at IS NULL
                   AND NOT EXISTS (
@@ -184,8 +181,7 @@ class StorySnapshotRetention {
                          snapshot.created_at, snapshot.id, run.id
                 LIMIT 1
                 """, (rs, rowNum) -> rs.getLong(1), version, RECENT_PUBLISHED_SNAPSHOTS,
-                version, version, Timestamp.from(cutoff.plus(minimumAge).minus(RetentionWindow.PERIOD)),
-                Timestamp.from(cutoff)).stream().findFirst().orElse(null);
+                version, version, Timestamp.from(cutoff)).stream().findFirst().orElse(null);
     }
 
     private void archive(long snapshot) {
