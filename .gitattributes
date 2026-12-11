@@ -1,2 +1,6 @@
 /engine/mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Frozen GEM-120 evidence hashes cover the original CRLF bytes.
+/docs/analysis/GEM-120-gkg-context-corpus.json -text
+/scripts/gem120-evaluation/replay/Gem120Replay.java -text

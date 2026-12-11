@@ -41,6 +41,11 @@ All generated article, vector, candidate and group files belong under ignored `e
 The build records baseline/experimental source hashes; the replay records input/rule/output
 hashes and counts. The checks use synthetic fixtures and never expose real article decisions.
 
+The frozen corpus `docs/analysis/GEM-120-gkg-context-corpus.json` and
+`Gem120Replay.java` retain their original CRLF bytes through `.gitattributes`.
+Their recorded SHA-256 values cover those exact bytes on every checkout; do not
+normalize their line endings when verifying the historical evidence.
+
 The Snapshot-8 reproduction matched all 4,620 archived articles in all 2,893 final groups
 exactly (unordered membership sets), and reproduced the 21,454 baseline title edges.
 This validates the title baseline; the newly declared rarity gate is not a reproduction of
