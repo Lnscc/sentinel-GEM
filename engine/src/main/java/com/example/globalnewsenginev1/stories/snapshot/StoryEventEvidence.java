@@ -21,6 +21,8 @@ final class StoryEventEvidence {
             "another", "affected", "various", "certain");
     private static final Set<String> LEGAL_DESIGNATIONS = Set.of(
             "inc", "incorporated", "corp", "corporation", "llc", "ltd", "limited", "plc");
+    private static final Set<String> HONORIFICS = Set.of(
+            "president", "senator", "governor", "chancellor", "prime", "minister");
     private static final Set<String> GENERIC_WORDS = Set.of(
             "a", "an", "the", "of", "de", "van", "inc", "incorporated", "corp", "corporation",
             "company", "co", "llc", "ltd", "limited", "plc", "firm", "group", "issuer",
@@ -64,10 +66,17 @@ final class StoryEventEvidence {
             if (left.get(leftIndex).text().equals(right.get(rightIndex).text())) {
                 // A shared suffix still identifies the preceding slot as a legal name.
                 int legalSuffixTokens = LEGAL_DESIGNATIONS.contains(left.get(leftIndex).text()) ? 1 : 0;
+                List<Word> leftSlot = left.subList(previousLeft + 1, leftIndex + legalSuffixTokens);
+                List<Word> rightSlot = right.subList(previousRight + 1, rightIndex + legalSuffixTokens);
+                // A title replacing a given name before a shared surname does not contradict identity.
+                boolean honorificVariation = left.get(leftIndex).capitalized() && right.get(rightIndex).capitalized()
+                        && !GENERIC_WORDS.contains(left.get(leftIndex).text())
+                        && !ROLES.contains(left.get(leftIndex).text()) && !CONNECTORS.contains(left.get(leftIndex).text())
+                        && !continuesLegalName(left, leftIndex) && !continuesLegalName(right, rightIndex)
+                        && (honorific(leftSlot) != honorific(rightSlot));
                 // Only a substitution bounded by shared words on both sides establishes comparable roles.
                 if (previousLeft >= 0 && previousRight >= 0
-                        && conflicts(left.subList(previousLeft + 1, leftIndex + legalSuffixTokens), leftNameCasing,
-                                     right.subList(previousRight + 1, rightIndex + legalSuffixTokens), rightNameCasing)) {
+                        && !honorificVariation && conflicts(leftSlot, leftNameCasing, rightSlot, rightNameCasing)) {
                     return false;
                 }
                 previousLeft = leftIndex++;
@@ -79,6 +88,19 @@ final class StoryEventEvidence {
             }
         }
         return true;
+    }
+
+    private static boolean honorific(List<Word> slot) {
+        return !slot.isEmpty() && slot.stream().allMatch(word -> HONORIFICS.contains(word.text()));
+    }
+
+    private static boolean continuesLegalName(List<Word> title, int from) {
+        for (int i = from; i < title.size(); i++) {
+            Word word = title.get(i);
+            if (LEGAL_DESIGNATIONS.contains(word.text())) return true;
+            if (!word.capitalized() && !GENERIC_WORDS.contains(word.text())) return false;
+        }
+        return false;
     }
 
     private static String mainHeadline(String title) {
