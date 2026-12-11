@@ -117,6 +117,7 @@ commands.
 
 | Topic | Document |
 |---|---|
+| Product status, roadmap and deferred work | [Product roadmap](docs/roadmap.md) |
 | Architecture and product direction | [Platform architecture](docs/global_event_analysis_platform_architecture.md) |
 | Article model and normalization | [Articles](docs/articles.md) |
 | Story model and processing | [Stories](docs/stories.md) |
