@@ -20,6 +20,7 @@ public class StoryPartitionService {
 
     static final String COMPONENT_RULE = "medoid-radius-agglomerative-v1";
     static final String COHERENT_COMPONENT_RULE = "complete-linkage-template-coherent-v2";
+    static final String EVENT_EVIDENCE_COMPONENT_RULE = "complete-linkage-event-evidence-v3";
     private final StorySnapshotRepository repository;
 
     StoryPartitionService(StorySnapshotRepository repository) {
@@ -203,8 +204,8 @@ public class StoryPartitionService {
             boolean accepted = evidence.stream().allMatch(member ->
                     member.similarityToMedoid().compareTo(rules.threshold()) >= 0
                             && member.timeDistance().compareTo(window) <= 0)
-                    && (!COHERENT_COMPONENT_RULE.equals(rules.componentRuleVersion())
-                    || coherent(members, inputs, scores, window, threshold));
+                    && (!usesCompleteLinkage(rules)
+                    || coherent(rules, members, inputs, scores, window, threshold));
             if (includeMergeDiagnostics) decisions.add(new MergeDecision(refs(candidate.left(), inputs),
                     refs(candidate.right(), inputs), decimal(candidate.similarity()),
                     inputs.get(medoid).articleRef(), accepted, evidence));
@@ -229,13 +230,24 @@ public class StoryPartitionService {
     }
 
     private static void validate(SnapshotRules rules) {
-        if (!Set.of(COMPONENT_RULE, COHERENT_COMPONENT_RULE).contains(rules.componentRuleVersion())
+        if ((!COMPONENT_RULE.equals(rules.componentRuleVersion()) && !usesCompleteLinkage(rules))
                 || !"exact-cosine-radius-v1".equals(rules.searchMode())
                 || !Set.of(24, 48, 72).contains(rules.windowHours())
                 || rules.threshold().compareTo(new BigDecimal("0.700000")) != 0
                 || rules.dimension() <= 0) {
             throw new IllegalArgumentException("Unsupported clustering version: " + rules.versionKey());
         }
+    }
+
+    private static boolean usesCompleteLinkage(SnapshotRules rules) {
+        return COHERENT_COMPONENT_RULE.equals(rules.componentRuleVersion())
+                || EVENT_EVIDENCE_COMPONENT_RULE.equals(rules.componentRuleVersion());
+    }
+
+    private static boolean compatibleSubjects(SnapshotRules rules, String leftTitle, String rightTitle) {
+        return StorySubjectCoherence.compatible(leftTitle, rightTitle)
+                && (!EVENT_EVIDENCE_COMPONENT_RULE.equals(rules.componentRuleVersion())
+                || StoryEventEvidence.compatible(leftTitle, rightTitle));
     }
 
     private static void addCandidate(PriorityQueue<Candidate> candidates, Cluster first, Cluster second,
@@ -276,21 +288,21 @@ public class StoryPartitionService {
                                     StorySnapshotRepository.SnapshotInput input,
                                     List<StorySnapshotRepository.SnapshotInput> members,
                                     StoryIncrementalPairSearch search) {
-        if (!COHERENT_COMPONENT_RULE.equals(rules.componentRuleVersion())) return true;
+        if (!usesCompleteLinkage(rules)) return true;
         Duration window = Duration.ofHours(rules.windowHours());
         float[] inputVector = search.vector(input);
         for (var member : members) {
             if (ExactCosine.similarity(inputVector, search.vector(member))
                     .compareTo(rules.threshold()) < 0
                     || Duration.between(input.effectiveAt(), member.effectiveAt()).abs().compareTo(window) > 0
-                    || !StorySubjectCoherence.compatible(input.normalizedTitle(), member.normalizedTitle())) {
+                    || !compatibleSubjects(rules, input.normalizedTitle(), member.normalizedTitle())) {
                 return false;
             }
         }
         return true;
     }
 
-    private static boolean coherent(List<Integer> members,
+    private static boolean coherent(SnapshotRules rules, List<Integer> members,
                                     List<StorySnapshotRepository.SnapshotInput> inputs,
                                     Scores scores, Duration window, long threshold) {
         for (int left = 0; left < members.size(); left++) {
@@ -299,7 +311,7 @@ public class StoryPartitionService {
                 int rightIndex = members.get(right);
                 if (scores.get(leftIndex, rightIndex) < threshold
                         || distance(inputs, leftIndex, rightIndex).compareTo(window) > 0
-                        || !StorySubjectCoherence.compatible(inputs.get(leftIndex).normalizedTitle(),
+                        || !compatibleSubjects(rules, inputs.get(leftIndex).normalizedTitle(),
                         inputs.get(rightIndex).normalizedTitle())) {
                     return false;
                 }
