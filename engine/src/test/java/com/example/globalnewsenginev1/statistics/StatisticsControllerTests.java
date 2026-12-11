@@ -13,6 +13,7 @@ import java.sql.Statement;
 import java.sql.Connection;
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import java.time.Instant;
@@ -94,23 +95,29 @@ class StatisticsControllerTests {
         when(connection.getAutoCommit()).thenReturn(true);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch cancelled = new CountDownLatch(1);
+        CompletableFuture<Throwable> stopped = new CompletableFuture<>();
         doAnswer(invocation -> { cancelled.countDown(); return null; }).when(statement).cancel();
         when(service.report(null, null)).thenAnswer(invocation -> {
-            StatisticsQueryBudget.configure(statement);
-            started.countDown();
-            // Spring interrupts its Callable before invoking onError. Model a JDBC call that
-            // needs Statement.cancel rather than relying on interruptible Java latch cleanup.
-            boolean interrupted = false;
-            while (cancelled.getCount() > 0) {
-                try {
-                    assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
-                } catch (InterruptedException ignored) {
-                    interrupted = true;
+            try {
+                StatisticsQueryBudget.configure(statement);
+                started.countDown();
+                // Spring interrupts its Callable before invoking onError. Model a JDBC call that
+                // needs Statement.cancel rather than relying on interruptible Java latch cleanup.
+                boolean interrupted = false;
+                while (cancelled.getCount() > 0) {
+                    try {
+                        assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ignored) {
+                        interrupted = true;
+                    }
                 }
+                if (interrupted) Thread.currentThread().interrupt();
+                StatisticsQueryBudget.checkCurrent();
+                throw new AssertionError("Aborted statistics work must stop");
+            } catch (Throwable failure) {
+                stopped.complete(failure);
+                throw failure;
             }
-            if (interrupted) Thread.currentThread().interrupt();
-            StatisticsQueryBudget.checkCurrent();
-            throw new AssertionError("Aborted statistics work must stop");
         });
         var result = mvc.perform(get("/statistics")).andExpect(request().asyncStarted()).andReturn();
         assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
@@ -119,8 +126,9 @@ class StatisticsControllerTests {
             listener.onError(new AsyncEvent(context, new IOException("Client disconnected")));
         }
         verify(statement, timeout(2000)).cancel();
-        // A disconnected socket cannot receive an error body; database cancellation is the contract here.
-        assertThat(result.getAsyncResult(2000)).isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+        // MockMvc may dispatch onError before Callable.postProcess records its async result.
+        // Observe the worker directly: a disconnected socket cannot receive an error body.
+        assertThat(stopped.get(2, TimeUnit.SECONDS)).isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
     }
 
     private ResultActions perform(MockHttpServletRequestBuilder request) throws Exception {
