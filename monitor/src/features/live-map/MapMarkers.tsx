@@ -2,19 +2,12 @@ import { type CSSProperties, type MouseEvent } from "react";
 
 const buttonStyle: CSSProperties = { position: "relative", padding: 0, border: 0, background: "transparent", cursor: "pointer" };
 
-function httpUrl(value: string | null | undefined) {
-  if (!value) return undefined;
-
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
+function thumbnailUrl(value: string | null | undefined) {
+  return value && /^\/api\/articles\/[1-9]\d*\/thumbnail\?v=[a-f0-9]{64}$/.test(value) ? value : undefined;
 }
 
 function ImageCard({ url, offset = 0, selected = false }: { url?: string | null; offset?: number; selected?: boolean }) {
-  const src = httpUrl(url);
+  const src = thumbnailUrl(url);
   return (
     <span className="live-map-marker__image" style={{
       position: "absolute", right: offset, bottom: offset * .75, display: "block", width: 82, height: 50,

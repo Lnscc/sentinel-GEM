@@ -33,8 +33,11 @@ services:
       DATA_RETENTION_MAX_BATCHES_PER_RUN: ${DATA_RETENTION_MAX_BATCHES_PER_RUN:-8}
       STORIES_VISIBLE_VERSION:
       STATISTICS_DATABASE_DISK_PATH: /var/lib/sentinel-postgres
+      IMAGES_THUMBNAILS_DIRECTORY: /var/lib/sentinel/thumbnails
+      IMAGES_THUMBNAILS_MAX_BYTES: ${IMAGES_THUMBNAILS_MAX_BYTES:-1000000000}
     volumes:
       - postgres-data:/var/lib/sentinel-postgres:ro
+      - thumbnail-cache:/var/lib/sentinel/thumbnails
     depends_on:
       postgres:
         condition: service_healthy
@@ -53,3 +56,4 @@ services:
 
 volumes:
   postgres-data:
+  thumbnail-cache:
