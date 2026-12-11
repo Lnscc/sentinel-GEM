@@ -1,0 +1,295 @@
+{
+  "blind": {
+    "all": {
+      "pairs": 96,
+      "baseline": {
+        "TP": 22,
+        "FP": 1,
+        "FN": 40,
+        "TN": 8,
+        "precision": 0.9565217391304348,
+        "recall": 0.3548387096774194
+      },
+      "gkg": {
+        "TP": 41,
+        "FP": 4,
+        "FN": 21,
+        "TN": 5,
+        "precision": 0.9111111111111111,
+        "recall": 0.6612903225806451
+      },
+      "changes": {
+        "uncertain": 25,
+        "newFalseMerge": 3,
+        "additionalTruePositive": 19
+      }
+    },
+    "gkgBoundary": {
+      "pairs": 51,
+      "baseline": {
+        "TP": 0,
+        "FP": 0,
+        "FN": 33,
+        "TN": 5,
+        "precision": null,
+        "recall": 0.0
+      },
+      "gkg": {
+        "TP": 19,
+        "FP": 3,
+        "FN": 14,
+        "TN": 2,
+        "precision": 0.8636363636363636,
+        "recall": 0.5757575757575758
+      },
+      "changes": {
+        "uncertain": 13,
+        "newFalseMerge": 3,
+        "additionalTruePositive": 19
+      }
+    },
+    "lexicalLookalikes": {
+      "pairs": 17,
+      "baseline": {
+        "TP": 14,
+        "FP": 1,
+        "FN": 1,
+        "TN": 0,
+        "precision": 0.9333333333333333,
+        "recall": 0.9333333333333333
+      },
+      "gkg": {
+        "TP": 14,
+        "FP": 1,
+        "FN": 1,
+        "TN": 0,
+        "precision": 0.9333333333333333,
+        "recall": 0.9333333333333333
+      },
+      "changes": {
+        "uncertain": 1
+      }
+    },
+    "strongTitle": {
+      "pairs": 9,
+      "baseline": {
+        "TP": 8,
+        "FP": 0,
+        "FN": 1,
+        "TN": 0,
+        "precision": 1.0,
+        "recall": 0.8888888888888888
+      },
+      "gkg": {
+        "TP": 8,
+        "FP": 0,
+        "FN": 1,
+        "TN": 0,
+        "precision": 1.0,
+        "recall": 0.8888888888888888
+      },
+      "changes": {}
+    },
+    "titleBoundaryNoGkg": {
+      "pairs": 19,
+      "baseline": {
+        "TP": 0,
+        "FP": 0,
+        "FN": 5,
+        "TN": 3,
+        "precision": null,
+        "recall": 0.0
+      },
+      "gkg": {
+        "TP": 0,
+        "FP": 0,
+        "FN": 5,
+        "TN": 3,
+        "precision": null,
+        "recall": 0.0
+      },
+      "changes": {
+        "uncertain": 11
+      }
+    }
+  },
+  "wholeComparison": {
+    "articles": 6000,
+    "baselineGroups": 3852,
+    "gkgGroups": 3819,
+    "addedPairAssignments": 78,
+    "lostPairAssignments": 3,
+    "affectedArticles": 97,
+    "changedBlocks": 33,
+    "changedBaselineGroups": 68,
+    "changedGkgGroups": 35
+  },
+  "labelsFreeze": {
+    "frozenAtUtc": "2026-11-25T14:54:29.626350+00:00",
+    "beforeIndependentPartitionOutputs": true,
+    "files": {
+      "protocol.json": "1d962343c4685e77406c5b5d63ff5c8de796ec1804d9e58fcb4410b3ff34fffd",
+      "pairs-all.json": "69ef95f8f95924c42b73e88d5f9d9ac2c8a7ef478356c69e7aadc97154a24498",
+      "selection-private.json": "1dc958e65ff23c3bb0c0da65fb45c4c17eef1501eab8bb3559220e4e5529b13f",
+      "selection-manifest.json": "eab1b9f63d3760afc7a9d4aeacc56c3a78cadb1492a3139e847ccc5fd54f0223",
+      "exclusions.json": "a362a1d3c072e200420c966c323b52d6d583fb91a4e85c2f78796e5abd407b08",
+      "labels-a.json": "e40a50f08f186a394b8721eaf78501e0d3c848822d9b7e94035f253fc637c3ad",
+      "labels-b.json": "74eb5043b45e4de3ff309bdd0c53ab19091225524601cb7186060fd197f7343d",
+      "labels-a-review.json": "b2acb13aeb0e4a99e31dc7298895ee8329bd8d96a1b1efdc58ffcee3125a994a",
+      "labels-b-review.json": "ede1a418ce3b92519461f5cde7c5fed2e6b1afd362802bcc8e7063ecaa8d52bc",
+      "labels-final.json": "38a317d2023bddf3ad7a29376797f7e74e0d4b39cf8ef0e002f34904a3d07154"
+    },
+    "rawPairs": 120,
+    "excludedSeenTitlePairs": 24,
+    "eligiblePairs": 96,
+    "eligibleLabels": {
+      "UNCERTAIN": 25,
+      "SAME_STORY": 62,
+      "DIFFERENT_STORY": 9
+    },
+    "annotationBasis": "Two isolated model annotators, titles and URL slugs only, with blind consistency review before partition comparison; uncertain excluded from confirmed metrics."
+  },
+  "postHocGroupReview": {
+    "blocksReviewed": 33,
+    "added": {
+      "UNCERTAIN": 7,
+      "SAME_STORY": 65,
+      "DIFFERENT_STORY": 6
+    },
+    "lost": {
+      "DIFFERENT_STORY": 2,
+      "SAME_STORY": 1
+    },
+    "additionalTruePositivePairs": 65,
+    "newFalseMergePairs": 6,
+    "fixedFalseMergePairs": 2,
+    "newFalseSplitPairs": 1,
+    "unresolvedAddedPairs": 7,
+    "unresolvedLostPairs": 0,
+    "basis": "Post-hoc model review of titles/URLs; every changed pair and block, separate from pre-labeled blind evidence",
+    "reviewSha256": {
+      "group-review-a.json": "d7834b54394c5dede3a86cbcaed9b23babbf908d8c5e7b498cdb4d9c77713191",
+      "group-review-b.json": "7824989e471148ceebf57010beac4ccd389fe52664229df9c7578e8c727a769b"
+    }
+  },
+  "recordedAtUtc": "2026-11-25T15:00:45.284013+00:00",
+  "decision": "Do not adopt automatic GKG score uplift; further study only with event-specific conflict checks and a new independent content-adjudicated set.",
+  "evidenceLimits": [
+    "Model annotation from stored titles and URL slugs, without full article retrieval or human gold adjudication",
+    "Enriched pair sample, not population precision/recall",
+    "25 uncertain of 96 independent title-disjoint pairs; only 9 confirmed negative pairs",
+    "Article-disjoint and title-filtered evaluation does not establish event-disjointness",
+    "All 6000 articles have GKG; absence neutral in ablation and synthetic checks",
+    "New predeclared DF2..10 gate, not exact replication of earlier undocumented rarity"
+  ],
+  "backup": {
+    "vpsPath": "/home/deploy/sentinel-gem-vps-backups/gem121-before-20261124T125307Z.dump",
+    "localPath": "engine/target/gem122-local-benchmark/source.dump",
+    "bytes": 1200724369,
+    "sha256": "73c738ae40a0136b55b4383a46a31c0b0c94cdece3efff0d60288babb302001b",
+    "verifiedAgainOn": "2026-11-25"
+  },
+  "independentData": {
+    "name": "independent",
+    "sourceSnapshot": {
+      "id": 79,
+      "clustering_version_id": 4,
+      "snapshot_key": "a7e70d509ff47f33012632b554383f91ab56a2b1f43366d60a5a780eafbe084e",
+      "snapshot_watermark": "2026-11-24T07:22:05.295883+00:00",
+      "snapshot_input_hash": "b2f696a0dc6ea87cf06fd1802eb0e7831dbee336e1edecce44a96048a3187ae9",
+      "created_at": "2026-11-24T07:22:30.809301+00:00"
+    },
+    "selection": "AND i.effective_at > (SELECT snapshot_watermark FROM story_snapshots WHERE id=8) AND NOT EXISTS (SELECT 1 FROM story_snapshot_members old WHERE old.snapshot_id=8 AND old.article_ref=m.article_ref) ORDER BY md5('GEM-120-independent-20261125:' || m.article_ref),m.article_ref LIMIT 6000",
+    "inputs": 6000,
+    "inputsSha256": "b2e1eb011172cf3cb00f22d2849ba71f442e02e37a8d426cc1f7e429213f6b66",
+    "withGkg": 6000,
+    "createdAtUtc": "2026-11-25T14:49:12.858929+00:00",
+    "gkgCutoff": "source_timestamp,ingested_at,parsed_at <= source snapshot watermark",
+    "baseline": "unmodified v1.3.0",
+    "variant": {
+      "minTitleCosine": 0.6,
+      "upliftTo": 0.7,
+      "entityDocumentFrequency": [
+        2,
+        10
+      ],
+      "minSharedRarePeopleOrOrganizations": 2,
+      "minSharedSubcountryLocations": 1,
+      "maxTimeHours": 24
+    }
+  },
+  "dataIndependence": {
+    "articleRefOverlap": 0,
+    "titleHashOverlap": 127,
+    "independentTimeRange": [
+      "2026-11-23T20:41:00.000000Z",
+      "2026-11-24T07:00:00.000000Z"
+    ],
+    "independentWithoutGkg": 0,
+    "articlesWithOldTitleHash": 563
+  },
+  "originalBaselineCheck": {
+    "computedGroups": 2893,
+    "archiveGroups": 2893,
+    "archiveFilteredGroups": 2893,
+    "computedArticles": 4620,
+    "archivedArticles": 4620,
+    "exactGroupsMatch": true,
+    "computedOnlyGroups": 0,
+    "archiveOnlyGroups": 0
+  },
+  "source": {
+    "gitHead": "cfbebd60bc5a55d6555c6f3e21585fba711ff7b5",
+    "baselineSourceSha256": "98cfc2c1fc81b8ad2aedb5f4b5cf3aea574599b9efd7fca932a85de1d5f2d5f3",
+    "experimentalSourceSha256": "f21a8938cbc111565cd90a6b7fb92d2660938b08d8d909464c79dece160e828b",
+    "harnessSha256": "94bf8720073265bcb6b0db2e6e37b0656deb643b83593044b9fe1a88e6cef091",
+    "changes": [
+      "rename class and reuse baseline SnapshotRules type",
+      "Scores.get max(original, predeclared qualifying pair override)"
+    ],
+    "rarityDocFrequencyInclusive": [
+      2,
+      10
+    ],
+    "entityTypes": [
+      "person",
+      "organization"
+    ],
+    "minimumSharedRareEntities": 2,
+    "minimumSharedSubcountryLocations": 1,
+    "titleCosineMinimum": 0.6,
+    "titleCosineMaximumExclusive": 0.7,
+    "windowHours": 24,
+    "boostTo": 0.7
+  },
+  "replayChecks": {
+    "articleCount": 6000,
+    "baselineGroups": 3852,
+    "baselineSha256": "82b274b99f817ae97869a60bcb2688703c701b53a355338c1a62247a9586d2b6",
+    "baselineTitleEdges": 26811,
+    "boostTo": 0.7,
+    "deterministicWithReversedInputs": true,
+    "emptyContextMatchesBaseline": true,
+    "gkgGroups": 3819,
+    "gkgSha256": "cf2136e1090f623304bd2101ea40412cf57cb73a714a2a628f2583764f07d07a",
+    "inputsSha256": "b2e1eb011172cf3cb00f22d2849ba71f442e02e37a8d426cc1f7e429213f6b66",
+    "minimumSharedRareEntities": 2,
+    "minimumSharedSubcountryLocations": 1,
+    "qualifyingBoostPairs": 127,
+    "rarityDocFrequencyInclusive": [
+      2,
+      10
+    ],
+    "rulesSha256": "86d30bcca32c0e19f341ae885fd235b24f943c9a838fb641bddc8a568f7b911a",
+    "titleCandidatesAtLeast060": 37567,
+    "titleCosineMaximumExclusive": 0.7,
+    "titleCosineMinimum": 0.6,
+    "windowHours": 24
+  },
+  "corpus": {
+    "file": "GEM-120-gkg-context-corpus.json",
+    "sha256": "0e829d0daf60ceb0d0f36991d1900c24270cdd4b8d8e2e83b52c29c25568aaac"
+  },
+  "productionChanged": false,
+  "integration": "Local research artifacts; not committed or integrated"
+}
