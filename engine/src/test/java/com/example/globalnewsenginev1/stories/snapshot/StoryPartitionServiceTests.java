@@ -239,6 +239,19 @@ class StoryPartitionServiceTests {
     }
 
     @Test
+    void eventEvidenceDoesNotTreatIssuerNameWordsAsHonorifics() {
+        assertEventEvidencePartition(
+                "Investor notice for Prime Holdings Inc before the next deadline",
+                "Investor notice for Tesla Holdings Inc before the next deadline", 0.85, false);
+        assertEventEvidencePartition(
+                "Investor notice for Prime Global Holdings Inc before the next deadline",
+                "Investor notice for Tesla Global Holdings Inc before the next deadline", 0.85, false);
+        assertEventEvidencePartition(
+                "Investor notice for Prime Bank of America Inc before the next deadline",
+                "Investor notice for Tesla Bank of America Inc before the next deadline", 0.85, false);
+    }
+
+    @Test
     void eventEvidenceKeepsAliasesAndAbstainsOnMissingOrMultipleTargets() {
         String glass = investorNotice("O-I Glass, Inc.", "15.01");
         String coastal = investorNotice("Coastal Financial Corporation", "43.52");

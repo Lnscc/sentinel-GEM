@@ -72,6 +72,7 @@ final class StoryEventEvidence {
                 boolean honorificVariation = left.get(leftIndex).capitalized() && right.get(rightIndex).capitalized()
                         && !GENERIC_WORDS.contains(left.get(leftIndex).text())
                         && !ROLES.contains(left.get(leftIndex).text()) && !CONNECTORS.contains(left.get(leftIndex).text())
+                        && !continuesLegalName(left, leftIndex) && !continuesLegalName(right, rightIndex)
                         && (honorific(leftSlot) != honorific(rightSlot));
                 // Only a substitution bounded by shared words on both sides establishes comparable roles.
                 if (previousLeft >= 0 && previousRight >= 0
@@ -91,6 +92,15 @@ final class StoryEventEvidence {
 
     private static boolean honorific(List<Word> slot) {
         return !slot.isEmpty() && slot.stream().allMatch(word -> HONORIFICS.contains(word.text()));
+    }
+
+    private static boolean continuesLegalName(List<Word> title, int from) {
+        for (int i = from; i < title.size(); i++) {
+            Word word = title.get(i);
+            if (LEGAL_DESIGNATIONS.contains(word.text())) return true;
+            if (!word.capitalized() && !GENERIC_WORDS.contains(word.text())) return false;
+        }
+        return false;
     }
 
     private static String mainHeadline(String title) {
