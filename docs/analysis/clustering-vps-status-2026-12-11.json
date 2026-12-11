@@ -1,0 +1,18 @@
+{
+  "checkedAtUtc": "2026-12-11T19:17:40.241846+00:00",
+  "scope": "Read-only observation of the deployed VPS; not a new activation or release decision",
+  "engineImage": "sentinel-gem-vps-engine:916ea7c0e8a262fe9ba1dc70cda84ea99321eea5",
+  "flywayVersion": "47",
+  "versions": {
+    "story-mvp-title-embedding-24h-v1.0.0": "RETIRED",
+    "story-mvp-title-embedding-24h-v1.1.0": "ACTIVE",
+    "story-mvp-title-embedding-24h-v1.2.0": "SHADOW",
+    "story-mvp-title-embedding-24h-v1.3.0": "SHADOW",
+    "story-mvp-title-embedding-48h-v1.0.0": "RETIRED",
+    "story-mvp-title-embedding-72h-v1.0.0": "RETIRED"
+  },
+  "configuredVisibleVersion": "story-mvp-title-embedding-24h-v1.1.0",
+  "apiVisibleVersion": "story-mvp-title-embedding-24h-v1.1.0",
+  "apiVisibleVersionStatus": "ACTIVE",
+  "limitations": "This observation does not establish when or why the VPS diverged from the historical v1.3 activation record."
+}

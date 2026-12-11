@@ -26,10 +26,14 @@ geladen. Der Explorer bietet eine eigene Ergebnisnavigation. Die
 Sieben-Tage-Aufbewahrung gilt auch für Recherche und Statistik; eine unbegrenzte
 Artikel- oder Story-Historie ist kein Bestandteil des aktuellen Produkts.
 
-Produktiv bleibt Clustering v1.1 aktiv. Die Schattenvarianten v1.3 und v1.4 sind
-nicht zur aktiven Version promoviert. Eine abgeschlossene Oberfläche oder ein
-abgeschlossenes Betriebs-Ticket ist keine Freigabe einer anderen Clustering-Version.
-Versionsfreigaben benötigen ihre eigenen Prüf- und Entscheidungsnachweise.
+Der Repository-Standard ist Clustering v1.3; dessen
+[Freigabe und Aktivierung vom 17. November](analysis/GEM-87-release-decision.md)
+sind dokumentiert. Der [VPS-Betriebsnachweis vom 11. Dezember](analysis/clustering-vps-status-2026-12-11.json)
+zeigt einen abweichenden Stand: v1.1 ist `ACTIVE` und sichtbar, v1.3 ist `SHADOW`.
+Dieser Nachweis belegt den beobachteten Zustand, nicht Zeitpunkt oder Grund der
+Abweichung vom früheren Aktivierungsprotokoll. v1.4 bleibt ein nicht aktivierter
+SHADOW-Kandidat. Eine ausgelieferte Oberfläche oder ein abgeschlossenes
+Betriebs-Ticket ersetzt keine eigene Clustering-Freigabe.
 
 ## Roadmap-Einordnung
 
