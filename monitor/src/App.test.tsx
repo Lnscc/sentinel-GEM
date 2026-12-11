@@ -62,6 +62,8 @@ const story = {
 };
 const otherStory = { ...story, id: "story-2", location: { ...story.location, name: "Paris", countryCode: "FR", regionCode: "FR11", latitude: 48.85, longitude: 2.35 }, representativeArticle: { ...story.representativeArticle, domain: "news.fr", title: "Ein anderes Ereignis", mainImageUrl: null } };
 const detail = { ...story, state: "PUBLISHED", representativeArticle: { ...story.representativeArticle, id: 1, canonicalUrl: "https://example.com/1", firstSeenAt: story.effectiveFrom, publishedAt: null }, members: [{ assignmentReason: "representative", article: { id: 1, canonicalUrl: "https://example.com/1", domain: "example.com", firstSeenAt: story.effectiveFrom, title: "Artikel eins", publishedAt: null, mainImageUrl: null } }] };
+const thumbnail = `/api/articles/1/thumbnail?v=${"a".repeat(64)}`;
+const updatedThumbnail = `/api/articles/1/thumbnail?v=${"b".repeat(64)}`;
 const response = (body: unknown, ok = true, status = ok ? 200 : 500) => Promise.resolve({ ok, status, json: () => Promise.resolve(body) } as Response);
 const mockFetch = (implementation: typeof fetch, mapResponses: Partial<Record<"positions" | "markers", typeof fetch>> = {}) => {
   let latestList = response({ stories: [], total: 0 });
@@ -77,7 +79,7 @@ const mockFetch = (implementation: typeof fetch, mapResponses: Partial<Record<"p
     });
     if (url.pathname === "/api/stories/map-markers") return mapResponses.markers?.(input, init) ?? response((url.searchParams.get("ids") ?? "").split(",").flatMap((id) => {
       const value = fixtures.get(id);
-      return value ? [{ id, title: value.representativeArticle.title, imageUrl: value.representativeArticle.mainImageUrl }] : [];
+      return value ? [{ id, title: value.representativeArticle.title, imageUrl: value.representativeArticle.mainImageUrl ? (value.representativeArticle.mainImageUrl.endsWith("updated.jpg") ? updatedThumbnail : thumbnail) : null }] : [];
     }));
     const result = implementation(input, init);
     if (url.pathname === "/api/stories") latestList = result;
@@ -426,7 +428,7 @@ describe("Globales Lagebild", () => {
     mapLibre.handlers.get("render")?.();
     const marker = await screen.findByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" });
     expect(marker.querySelector(".live-map-marker__image")).toBeInTheDocument();
-    expect(marker.querySelector("img")).toHaveAttribute("src", "https://images.example.com/story.jpg");
+    expect(marker.querySelector("img")).toHaveAttribute("src", thumbnail);
     expect(marker.parentElement).not.toHaveAttribute("style");
     expect(screen.getByRole("button", { name: "Ereignis: Ein anderes Ereignis" }).querySelector("img")).toBeNull();
     await user.click(marker);
@@ -553,7 +555,7 @@ describe("Globales Lagebild", () => {
     await user.click(screen.getByRole("button", { name: "Aktualisieren" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Aktualisieren" })).toBeEnabled());
     await act(async () => { mapLibre.handlers.get("render")?.(); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" }).querySelector("img")).toHaveAttribute("src", "https://images.example.com/updated.jpg"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" }).querySelector("img")).toHaveAttribute("src", updatedThumbnail));
   });
 
   it("stellt nach einem Filterwechsel keine veralteten asynchronen Cluster wieder her", async () => {

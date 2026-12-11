@@ -259,7 +259,7 @@
                 }
               ]
             },
-            "description": "Nur materialisierte Titel/Bild-URLs fuer 1 bis 100 IDs; unbekannte oder nicht sichtbare IDs fehlen im Ergebnis."
+            "description": "Titel und artikelgebundene Vorschaubild-URLs fuer 1 bis 100 IDs; imageUrl ist null oder /api/articles/{id}/thumbnail?v={SHA256}. Unbekannte oder nicht sichtbare IDs fehlen im Ergebnis."
           },
           "event": [
             {
@@ -277,9 +277,13 @@
                   "    pm.expect(marker).to.have.all.keys('id', 'title', 'imageUrl');",
                   "    pm.expect(requested).to.include(marker.id);",
                   "    if (marker.title !== null) pm.expect(marker.title).to.be.a('string');",
-                  "    if (marker.imageUrl !== null) pm.expect(marker.imageUrl).to.be.a('string');",
+                  "    if (marker.imageUrl !== null) pm.expect(marker.imageUrl).to.match(/^\\/api\\/articles\\/[1-9]\\d*\\/thumbnail\\?v=[a-f0-9]{64}$/);",
                   "  });",
-                  "});"
+                  "});",
+                  "const thumbnail = pm.response.json().find(marker => marker.imageUrl);",
+                  "pm.collectionVariables.unset('thumbnailEtag');",
+                  "if (thumbnail) pm.collectionVariables.set('thumbnailPath', thumbnail.imageUrl.replace(/^\\/api/, ''));",
+                  "else pm.collectionVariables.unset('thumbnailPath');"
                 ]
               }
             }
@@ -1435,6 +1439,199 @@
               "pm.test('Clear invalid request', () => { const body = pm.response.json(); pm.expect(body.code).to.eql('invalid_request'); pm.expect(body.message).to.be.a('string').that.is.not.empty; });"
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "Artikelgebundene Bildvorschauen",
+      "description": "200/304 verwenden thumbnailPath aus Kartenmetadaten und benoetigen eine erreichbare Bildquelle. Fuer den 502-Fall thumbnailUnavailablePath auf einen aktuellen Artikel mit gueltiger Bildversion, aber nicht ladbarer Quelle setzen. Fehlende optionale Fixtures werden explizit uebersprungen. Loeschung: Nach Entfernen des letzten referenzierenden Artikels muss dessen alte URL 404 liefern; der Bereinigungslauf entfernt die Datei.",
+      "item": [
+        {
+          "name": "Vorschau abrufen (200)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{thumbnailPath}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('thumbnailPath')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Kleine JPEG-Bilddatei mit Cachevertrag', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('image/jpeg');",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('max-age=86400');",
+                  "  pm.expect(pm.response.headers.get('ETag')).to.match(/^\"[a-f0-9]{64}\"$/);",
+                  "  pm.expect(pm.response.stream[0]).to.eql(255); pm.expect(pm.response.stream[1]).to.eql(216);",
+                  "  pm.expect(pm.response.stream.length).to.be.above(0).and.below(100000);",
+                  "});",
+                  "pm.collectionVariables.set('thumbnailEtag', pm.response.headers.get('ETag'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unveraenderte Vorschau (304)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{thumbnailPath}}",
+            "header": [
+              {
+                "key": "If-None-Match",
+                "value": "{{thumbnailEtag}}"
+              }
+            ]
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('thumbnailPath') || !pm.collectionVariables.get('thumbnailEtag')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 304', () => pm.response.to.have.status(304));",
+                  "pm.test('Keine Bilddatei erneut uebertragen', () => pm.expect(pm.response.stream.length).to.eql(0));",
+                  "pm.test('ETag bleibt gleich', () => pm.expect(pm.response.headers.get('ETag')).to.eql(pm.collectionVariables.get('thumbnailEtag')));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unbekannter Artikel (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/articles/9223372036854775807/thumbnail?v=0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Veraltete Bildversion (404)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/articles/{{articleId}}/thumbnail?v=0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fehlende Bildversion (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/articles/1/thumbnail"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ungueltige Bildversion (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/articles/1/thumbnail?v=not-a-hash"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ungueltige Artikel-ID (400)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/articles/0/thumbnail?v=0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bildquelle nicht verfuegbar (502)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{thumbnailUnavailablePath}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.variables.get('thumbnailUnavailablePath')) pm.execution.skipRequest();"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status ist 502', () => pm.response.to.have.status(502));"
+                ]
+              }
+            }
+          ]
         }
       ]
     }

@@ -73,6 +73,7 @@ Add `-v` only when you intentionally want to remove the local database volume as
 |---|---|---|
 | `GET` | `/articles?offset=0&limit=20` | List the latest articles |
 | `GET` | `/articles/{id}` | Get an article and its GDELT signals |
+| `GET` | `/articles/{id}/thumbnail?v={SHA256}` | Get a versioned, article-bound map preview; see [cache and cleanup](../docs/image-thumbnails.md) |
 | `GET` | `/articles/domains/top?limit=10` | List the most frequent article domains |
 | `GET` | `/articles/themes/top?limit=10` | List the most frequent GDELT themes |
 | `GET` | `/articles/extraction/health` | Show article extraction health and errors |

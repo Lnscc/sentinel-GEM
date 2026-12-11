@@ -5,6 +5,7 @@ monitor/.vite/
 monitor/test-results/
 monitor/playwright-report/
 .env
+engine/data/thumbnails/
 engine/.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/

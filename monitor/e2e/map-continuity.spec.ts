@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+const thumbnail = (id: string) => `/api/articles/${id === "near" ? 1 : id === "refill" ? 2 : 3}/thumbnail?v=${"a".repeat(64)}`;
+
 test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
@@ -13,7 +15,7 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
   ];
   const metadataRequests: string[] = [];
   const loadedImages: string[] = [];
-  await page.route("https://images.example.com/**", async (route) => {
+  await page.route("**/api/articles/*/thumbnail?*", async (route) => {
     await route.fulfill({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="82" height="50"><rect width="82" height="50" fill="#13795b"/></svg>',
@@ -28,7 +30,7 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
       const ids = (url.searchParams.get("ids") ?? "").split(",");
       metadataRequests.push(...ids);
       return route.fulfill({
-        json: positions.filter(({ id }) => ids.includes(id)).map(({ id }) => ({ id, title: id, imageUrl: `https://images.example.com/${id}.svg` })),
+        json: positions.filter(({ id }) => ids.includes(id)).map(({ id }) => ({ id, title: id, imageUrl: thumbnail(id) })),
       });
     }
     return route.fulfill({ json: { stories: [], total: 0 } });
@@ -38,7 +40,7 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
   await page.goto("/?bounds=-20.2,-2,-0.2,2");
   const nearMarker = page.getByRole("button", { name: "Ereignis: near", exact: true });
   const refillMarker = page.getByRole("button", { name: "Ereignis: refill", exact: true });
-  await expect.poll(() => loadedImages).toEqual(["/near.svg"]);
+  await expect.poll(() => loadedImages).toEqual(["/api/articles/1/thumbnail"]);
   expect(metadataRequests).toEqual(["near"]);
   await expect(nearMarker).not.toBeInViewport({ ratio: .5 });
 
@@ -51,7 +53,7 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
   await page.mouse.move(x - 57, y, { steps: 12 });
   await expect(nearMarker).toBeInViewport({ ratio: .5 });
   await expect.poll(() => nearMarker.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(82);
-  await expect.poll(() => loadedImages).toEqual(["/near.svg", "/refill.svg"]);
+  await expect.poll(() => loadedImages).toEqual(["/api/articles/1/thumbnail", "/api/articles/2/thumbnail"]);
   await expect(refillMarker).not.toBeInViewport({ ratio: .5 });
 
   await page.mouse.move(x - 145, y, { steps: 12 });
@@ -60,7 +62,7 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
   await page.mouse.up();
 
   expect(metadataRequests).toEqual(["near", "refill"]);
-  expect(loadedImages).toEqual(["/near.svg", "/refill.svg"]);
+  expect(loadedImages).toEqual(["/api/articles/1/thumbnail", "/api/articles/2/thumbnail"]);
 });
 
 for (const scenario of ["identische Antwort", "geänderte Liste", "unveränderter Cluster", "mehr als 100 Positionen"]) {
@@ -69,7 +71,7 @@ for (const scenario of ["identische Antwort", "geänderte Liste", "unveränderte
     await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
       json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dbeae3" } }] },
     }));
-    await page.route("https://images.example.com/**", (route) => route.fulfill({
+    await page.route("**/api/articles/*/thumbnail?*", (route) => route.fulfill({
       contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="82" height="50"><rect width="82" height="50" fill="#13795b"/></svg>',
     }));
     const story = {
@@ -103,7 +105,7 @@ for (const scenario of ["identische Antwort", "geänderte Liste", "unveränderte
         metadataRequests.push(ids);
         expect(ids.length).toBeLessThanOrEqual(100);
         expect(ids.every((id) => !id.startsWith("sydney-"))).toBe(true);
-        return route.fulfill({ json: nextStories.filter((value) => ids.includes(value.id)).map((value) => ({ id: value.id, title: value.representativeArticle.title, imageUrl: value.representativeArticle.mainImageUrl })) });
+        return route.fulfill({ json: nextStories.filter((value) => ids.includes(value.id)).map((value) => ({ id: value.id, title: value.representativeArticle.title, imageUrl: thumbnail(value.id) })) });
       }
       requests++;
       if (!delayRequests) return route.fulfill({ json: { stories: initialStories, total: initialStories.length } });
