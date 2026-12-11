@@ -137,10 +137,12 @@ public class StoryQueryService {
         parameters.add(visibleVersion);
         parameters.addAll(uniqueIds);
         String placeholders = String.join(",", java.util.Collections.nCopies(uniqueIds.size(), "?"));
-        return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url "
+        return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url, story.representative_article_id "
                 + RetainedStorySql.MAP_FROM + " AND story.public_id IN (" + placeholders + ") ORDER BY story.public_id",
                 (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class),
-                        rs.getString("representative_title"), rs.getString("representative_main_image_url")),
+                        rs.getString("representative_title"),
+                        com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(
+                                rs.getLong("representative_article_id"), rs.getString("representative_main_image_url"))),
                 parameters.toArray());
     }
 

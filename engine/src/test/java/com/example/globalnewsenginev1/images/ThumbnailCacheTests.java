@@ -1,0 +1,94 @@
+package com.example.globalnewsenginev1.images;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ThumbnailCacheTests {
+    @TempDir Path directory;
+    private final ImageDownloader downloader = mock(ImageDownloader.class);
+    private final ThumbnailRenderer renderer = mock(ThumbnailRenderer.class);
+    private final String first = "https://images.example.com/one.jpg";
+    private final String second = "https://images.example.com/two.jpg";
+
+    @Test
+    void reusesOneDurableEntryPerSourceAndPrunesUnreferencedSources() throws Exception {
+        var thumbnail = new byte[] {1, 2, 3};
+        when(downloader.download(anyString())).thenReturn(new byte[] {9});
+        when(renderer.render(any())).thenReturn(thumbnail);
+        var cache = cache(10_000);
+        assertThat(cache.get(first)).containsExactly(thumbnail);
+        assertThat(cache.get(first)).containsExactly(thumbnail);
+        cache.get(second);
+        verify(downloader, times(1)).download(first);
+        var restored = cache(10_000);
+        assertThat(restored.get(first)).containsExactly(thumbnail);
+        verify(downloader, times(1)).download(first);
+        restored.prune(Set.of(first));
+        assertThat(restored.sources()).containsExactly(first);
+        restored.prune(Set.of());
+        assertThat(restored.sources()).isEmpty();
+        try (var files = Files.list(directory)) { assertThat(files.count()).isZero(); }
+    }
+
+    @Test
+    void evictsOldestEntryWithinBudgetIncludingItsMetadata() throws Exception {
+        when(downloader.download(anyString())).thenReturn(new byte[] {9});
+        when(renderer.render(any())).thenReturn(new byte[100]);
+        var cache = cache(200);
+        cache.get(first);
+        cache.get(second);
+        assertThat(cache.sources()).containsExactly(second);
+        try (var files = Files.list(directory)) {
+            assertThat(files.mapToLong(path -> path.toFile().length()).sum()).isLessThanOrEqualTo(200);
+        }
+        assertThat(cache(120).sources()).isEmpty();
+    }
+
+    @Test
+    void deduplicatesConcurrentRequestsForSameSource() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(downloader.download(first)).thenAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Test timed out");
+            return new byte[] {9};
+        });
+        when(renderer.render(any())).thenReturn(new byte[] {1});
+        var cache = cache(10_000);
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var one = threads.submit(() -> cache.get(first));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            var two = threads.submit(() -> cache.get(first));
+            release.countDown();
+            assertThat(one.get(5, TimeUnit.SECONDS)).containsExactly(1);
+            assertThat(two.get(5, TimeUnit.SECONDS)).containsExactly(1);
+        }
+        verify(downloader, times(1)).download(first);
+    }
+
+    @Test
+    void leavesNoFilesOrPermanentFailureEntryWhenGenerationFails() throws Exception {
+        when(downloader.download(first)).thenThrow(new IOException("unavailable"));
+        var cache = cache(10_000);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        assertThat(cache.sources()).isEmpty();
+        doReturn(new byte[] {9}).when(downloader).download(first);
+        when(renderer.render(any())).thenReturn(new byte[] {1});
+        assertThat(cache.get(first)).containsExactly(1);
+    }
+
+    private ThumbnailCache cache(long bytes) throws IOException {
+        return new ThumbnailCache(downloader, renderer, directory.toString(), bytes);
+    }
+}

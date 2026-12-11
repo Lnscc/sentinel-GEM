@@ -157,7 +157,8 @@ class StoryQueryServiceTests {
 
         assertThat(service.mapMarkers(ids)).hasSize(100);
         assertThat(service.mapMarkers(List.of(ids.getFirst(), ids.getFirst(), superseded, otherVersion, new UUID(9, 9))))
-                .containsExactly(new StoryMapMarker(ids.getFirst(), "Published title", "https://example.org/map.jpg"));
+                .containsExactly(new StoryMapMarker(ids.getFirst(), "Published title",
+                        com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(1, "https://example.org/map.jpg")));
         assertThat(service.mapMarkers(List.of(ids.get(1))))
                 .containsExactly(new StoryMapMarker(ids.get(1), null, null));
         assertThat(service.mapMarkers(List.of(new UUID(9, 9)))).isEmpty();
