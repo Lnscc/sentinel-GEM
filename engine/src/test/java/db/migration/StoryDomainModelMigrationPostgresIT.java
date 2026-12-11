@@ -59,7 +59,7 @@ class StoryDomainModelMigrationPostgresIT {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM articles WHERE id = ?", Integer.class, existingArticleId)).isOne();
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM story_clustering_versions", Integer.class)).isEqualTo(6);
+                "SELECT COUNT(*) FROM story_clustering_versions", Integer.class)).isEqualTo(7);
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM story_clustering_versions WHERE status = 'ACTIVE'", Integer.class))
                 .isOne();
@@ -73,9 +73,9 @@ class StoryDomainModelMigrationPostgresIT {
                 SELECT candidate_window_hours
                 FROM story_clustering_versions
                 ORDER BY candidate_window_hours
-                """, Integer.class)).containsExactly(24, 24, 24, 24, 48, 72);
+                """, Integer.class)).containsExactly(24, 24, 24, 24, 24, 48, 72);
         assertThat(jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM story_clustering_version_status_history", Integer.class)).isEqualTo(10);
+                "SELECT COUNT(*) FROM story_clustering_version_status_history", Integer.class)).isEqualTo(11);
         assertThat(jdbcTemplate.queryForObject("""
                 SELECT input_eligibility_rule_version FROM story_clustering_versions
                 WHERE version_key = 'story-mvp-title-embedding-24h-v1.1.0'
@@ -91,6 +91,13 @@ class StoryDomainModelMigrationPostgresIT {
                 """)).containsEntry("component_rule_version", "complete-linkage-template-coherent-v2")
                 .containsEntry("input_eligibility_rule_version", "non-event-content-v1")
                 .containsEntry("status", "SHADOW");
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT component_rule_version, input_eligibility_rule_version, status
+                FROM story_clustering_versions
+                WHERE version_key = 'story-mvp-title-embedding-24h-v1.4.0'
+                """)).containsEntry("component_rule_version", "complete-linkage-event-evidence-v3")
+                .containsEntry("input_eligibility_rule_version", "non-event-content-v1")
+                .containsEntry("status", "SHADOW");
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT to_regclass('story_memberships')", String.class)).isEqualTo("story_memberships");
         assertThat(jdbcTemplate.queryForObject(
@@ -101,6 +108,34 @@ class StoryDomainModelMigrationPostgresIT {
                   AND table_name = 'story_snapshot_members'
                   AND column_name = 'normalized_title'
                 """, String.class)).isEqualTo("YES");
+    }
+
+    @Test
+    void upgradesExistingV47DatabaseWithoutChangingActiveVersionOrArticles() {
+        migrateTo("47");
+        String activeVersion = jdbcTemplate.queryForObject(
+                "SELECT version_key FROM story_clustering_versions WHERE status = 'ACTIVE'", String.class);
+        var articleBefore = jdbcTemplate.queryForMap("SELECT * FROM articles WHERE id = ?", existingArticleId);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM story_clustering_versions
+                WHERE version_key = 'story-mvp-title-embedding-24h-v1.4.0'
+                """, Integer.class)).isZero();
+
+        migrateToLatest();
+
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM flyway_schema_history WHERE version = '48' AND success
+                """, Integer.class)).isOne();
+        assertThat(jdbcTemplate.queryForMap("""
+                SELECT component_rule_version, status FROM story_clustering_versions
+                WHERE version_key = 'story-mvp-title-embedding-24h-v1.4.0'
+                """)).containsEntry("component_rule_version", "complete-linkage-event-evidence-v3")
+                .containsEntry("status", "SHADOW");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT version_key FROM story_clustering_versions WHERE status = 'ACTIVE'", String.class))
+                .isEqualTo(activeVersion);
+        assertThat(jdbcTemplate.queryForMap("SELECT * FROM articles WHERE id = ?", existingArticleId))
+                .isEqualTo(articleBefore);
     }
 
     @Test
