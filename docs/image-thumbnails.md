@@ -36,7 +36,7 @@ teilen sich dieselbe gespeicherte Bilddatei.
 
 Der Abruf prüft die Artikelverfügbarkeit auch bei vorhandener Cachedatei.
 Originalbilder werden nur für die Erzeugung heruntergeladen und nicht dauerhaft
-abgelegt. Der erste Abruf kann deshalb länger dauern. Nachfolgende Abrufe nutzen
+abgelegt. Nicht vorbereitete Quellen können beim ersten Abruf länger dauern. Nachfolgende Abrufe nutzen
 den Dateicache und zusätzlich den Browsercache. Ein Browser kann eine bereits
 geladene Vorschau bis zum Ablauf seiner Cachefrist noch lokal besitzen.
 
@@ -56,6 +56,27 @@ Dateicache-Fehler werden nicht als Quellenfehler gespeichert.
 | `images.thumbnails.max-bytes` | `1000000000` | Obergrenze des Dateicaches einschließlich Quellenmetadaten |
 | `images.thumbnails.cleanup-initial-delay` | `PT2M` | Verzögerung bis zur ersten Bereinigung |
 | `images.thumbnails.cleanup-interval` | `PT5M` | Abstand zwischen Bereinigungsläufen |
+| `images.thumbnails.prepare-initial-delay` | `PT30S` | Beginn der unabhängigen Vorbereitung |
+| `images.thumbnails.prepare.enabled` | `true` | Vorbereitung unabhängig vom öffentlichen Abruf abschaltbar |
+| `images.thumbnails.prepare-interval` | `PT30S` | Pause zwischen Vorbereitungsläufen |
+| `images.thumbnails.prepare-batch-size` | `4` | Höchstens so viele ungecachte Quellen pro Lauf versuchen |
+| `images.thumbnails.prepare-budget` | `PT12S` | Zeitbudget zum Start weiterer Vorbereitungen |
+
+Die Vorbereitung läuft außerhalb der Story-Veröffentlichung und ohne Seitenbesuch.
+Sie betrachtet bis zu 100 hoch priorisierte, nicht supersedierte Stories aktiver
+Versionen mit aufbewahrtem Vertreter und Bildquelle. Innerhalb dieser Auswahl
+rotiert sie, damit defekte Quellen spätere Bilder nicht dauerhaft verdrängen.
+Bereits vorbereitete oder gemeinsam genutzte Quellen werden übersprungen.
+Der einzelne Hintergrundworker nutzt dieselben zwei Erzeugungsplätze und stellt
+sich bei ausgelasteter Erzeugung nicht in die Warteschlange der Browserabrufe.
+Das Zeitbudget gilt zwischen Arbeitsschritten; ein bereits gestarteter Download
+darf bis zu seinem bestehenden Zehn-Sekunden-Limit abschließen. Die Auswahlabfrage
+hat ein Zwei-Sekunden-Limit. Es werden weder alle Bilder noch nur aktuell sichtbare
+Kartenausschnitte vorab erzeugt.
+
+Quellenänderungen und abgelaufene Artikel werden nach der Vorbereitung erneut
+geprüft. Die unveränderten Verfügbarkeits- und Versionsprüfungen im öffentlichen
+Bildabruf bleiben maßgeblich; eine vorbereitete Datei umgeht sie nicht.
 
 Die regelmäßige Bereinigung entfernt Vorschauen, sobald kein aufbewahrter Artikel
 mehr auf ihre Bildquelle verweist. Eine von mehreren Artikeln verwendete Quelle
