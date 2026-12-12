@@ -105,7 +105,10 @@ Aenderungen an Mitgliedschaften und relevanten Artikelfeldern invalidieren das
 Zertifikat in derselben Transaktion. Eine gesperrte, auch ungueltig fortbestehende
 Zertifikatszeile koordiniert Erneuerung und konkurrierende Aenderungen. Die
 bestehende Quellenwarteschlange schuetzt zusaetzlich parallele Publikationen.
-Aktivierung einer Version verwirft deren bisherige Gueltigkeit. Die Migration
+Aktivierung einer Version verwirft deren bisherige Gueltigkeit. Die AFTER-Trigger
+nehmen auch bei Promotion zuerst die Quellenwarteschlange und danach
+Zertifikatslocks; ihre alphabetische Reihenfolge ist Teil dieses Sperrvertrags.
+Die Migration
 legt neue Hilfsdaten an; sie schreibt keine bestehenden Story-Zeilen pauschal um.
 
 Vor einem Release Migrationslaufzeit, Zusatzplatz und Publikations-/Importaufwand
