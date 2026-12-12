@@ -89,19 +89,21 @@ class StorySnapshotRetention {
         long started = nanoTime.getAsLong();
         Instant cutoff = Instant.now().minus(minimumAge);
         int remainingBatches = maxBatches;
+        boolean attempted = false;
         boolean successful = true;
         var versions = jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class);
         int start = Math.max(0, versions.indexOf(nextVersion));
         versions: for (int offset = 0; offset < versions.size(); offset++) {
             long version = versions.get((start + offset) % versions.size());
             while (remainingBatches > 0) {
-                if (remainingBatches < maxBatches && nanoTime.getAsLong() - started >= maxRunTime.toNanos()) {
+                if (attempted && nanoTime.getAsLong() - started >= maxRunTime.toNanos()) {
                     break versions;
                 }
                 // A busy version must not monopolize every bounded poll; batch checkpoints are durable.
                 nextVersion = versions.get((start + offset + 1) % versions.size());
                 Batch batch;
                 try {
+                    attempted = true;
                     batch = compactBatch(version, cutoff);
                 } catch (QueryTimeoutException | CannotAcquireLockException | TransactionTimedOutException exception) {
                     successful = false;

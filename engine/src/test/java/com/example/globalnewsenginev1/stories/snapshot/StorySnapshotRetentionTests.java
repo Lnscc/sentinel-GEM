@@ -31,6 +31,34 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class StorySnapshotRetentionTests {
 
     @Test
+    void slowNoOpConsumesElapsedBudgetAndNextPollAdvancesEvenAfterSlowVersionLookup() {
+        var jdbc = mock(JdbcTemplate.class);
+        var elapsed = new AtomicLong();
+        when(jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class))
+                .thenAnswer(invocation -> {
+                    elapsed.addAndGet(Duration.ofSeconds(3).toNanos());
+                    return List.of(1L, 2L, 3L);
+                });
+        var retention = retention(jdbc, 32);
+        retention.nanoTime = elapsed::get;
+        org.mockito.Mockito.doAnswer(invocation -> {
+            elapsed.addAndGet(Duration.ofSeconds(3).toNanos());
+            return null;
+        }).when(retention).compactBatch(anyLong(), any());
+
+        retention.compactSnapshots();
+        verify(retention, times(1)).compactBatch(anyLong(), any());
+        verify(retention).compactBatch(eq(1L), any());
+        verify(retention, never()).compactBatch(eq(2L), any());
+
+        retention.compactSnapshots();
+        verify(retention, times(2)).compactBatch(anyLong(), any());
+        verify(retention, times(1)).compactBatch(eq(1L), any());
+        verify(retention, times(1)).compactBatch(eq(2L), any());
+        verify(retention, never()).compactBatch(eq(3L), any());
+    }
+
+    @Test
     void elapsedBudgetStopsBetweenCommittedBatchesAndNextPollAdvancesToLaterVersion() {
         var jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class))
