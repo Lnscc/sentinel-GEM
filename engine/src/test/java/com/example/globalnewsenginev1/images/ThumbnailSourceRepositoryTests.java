@@ -36,6 +36,20 @@ class ThumbnailSourceRepositoryTests {
     }
 
     @Test
+    void preparationSelectsRetainedActiveImagesBeforeApplyingLimit() {
+        jdbc.execute("CREATE TABLE story_clustering_versions(id BIGINT PRIMARY KEY, status TEXT)");
+        jdbc.execute("CREATE TABLE stories(id BIGINT PRIMARY KEY, clustering_version_id BIGINT, representative_article_id BIGINT, member_count INT, effective_to TIMESTAMP WITH TIME ZONE, state TEXT)");
+        jdbc.update("INSERT INTO story_clustering_versions VALUES(1, 'ACTIVE'), (2, 'SHADOW')");
+        article(1, "2026-12-10T12:00:00Z", "");
+        article(2, "2026-12-10T12:00:00Z", "https://example.com/image.jpg");
+        article(3, "2026-12-01T12:00:00Z", "https://example.com/expired.jpg");
+        jdbc.update("INSERT INTO stories VALUES(1,1,1,100,'2026-12-10T12:00:00Z','ACTIVE'), (2,1,2,2,'2026-12-10T12:00:00Z','ACTIVE'), (3,1,3,200,'2026-12-10T12:00:00Z','ACTIVE')");
+        assertThat(sources.preparationCandidates(1)).containsExactly(2L);
+        jdbc.update("UPDATE story_clustering_versions SET status='SHADOW'");
+        assertThat(sources.preparationCandidates(1)).isEmpty();
+    }
+
+    @Test
     void keepsSharedSourceUntilLastRetainedArticleIsDeleted() {
         article(1, "2026-12-10T12:00:00Z", "https://example.com/shared.jpg");
         article(2, "2026-12-09T12:00:00Z", "https://example.com/shared.jpg");
