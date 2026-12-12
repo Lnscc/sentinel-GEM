@@ -91,6 +91,32 @@ Site-Pfad vorher pruefen; ungewoehnliche mehrzeilige Listen-Direktiven werden
 bewusst abgelehnt. `python scripts/test_nginx_http2.py --docker` prueft den Helfer
 einschliesslich echter TLS-ALPN-Aushandlung von h2 gegen nginx 1.29.
 
+## Gueltige vorberechnete Story-Werte
+
+V48.2 fuehrt wegwerfbare Lesezertifikate pro Story ein. Nur Stories mit einem
+gueltigen aktuellen Vertreter und ausschliesslich aufbewahrten Mitgliedern nutzen
+die bereits gespeicherten Werte direkt. Die frueheste `first_seen_at`-Zeit aller
+aktuellen Mitglieder begrenzt diese Gueltigkeit bei jedem Abruf. Nicht gueltige
+Stories nutzen die exakte bisherige Berechnung; Trefferzahl, Filter, Sortierung,
+Pagination und sofortiger Ablauf bleiben erhalten. Dies ist kein zeitgesteuerter
+Antwortcache.
+
+Aenderungen an Mitgliedschaften und relevanten Artikelfeldern invalidieren das
+Zertifikat in derselben Transaktion. Eine gesperrte, auch ungueltig fortbestehende
+Zertifikatszeile koordiniert Erneuerung und konkurrierende Aenderungen. Die
+bestehende Quellenwarteschlange schuetzt zusaetzlich parallele Publikationen.
+Aktivierung einer Version verwirft deren bisherige Gueltigkeit. Die Migration
+legt neue Hilfsdaten an; sie schreibt keine bestehenden Story-Zeilen pauschal um.
+
+Vor einem Release Migrationslaufzeit, Zusatzplatz und Publikations-/Importaufwand
+der neuen Trigger auf einer isolierten Datenkopie pruefen. Der Rueckweg zur
+vorherigen Engine kann die zusaetzlichen Hilfstabellen ungenutzt belassen; bereits
+angewendete Flyway-Dateien nicht nachtraeglich umschreiben. V48.2 ist vor der
+unabhaengigen, noch nicht ausgelieferten V49 eingeordnet und muss bei veraenderter
+Releasereihenfolge vor Anwendung erneut geprueft werden.
+Der [lokale Ladezeitnachweis](performance/GEM-139-followup-2026-12-12.md) trennt
+Buildgroessen, synthetische SQL-Vergleiche und die noch offene Produktionsabnahme.
+
 ## Start
 
 Die Engine setzt bei jeder neuen Hikari-Datenbankverbindung `SET jit = off`.

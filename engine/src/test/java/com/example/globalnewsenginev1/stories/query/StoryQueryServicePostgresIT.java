@@ -17,6 +17,12 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.springframework.core.io.ClassPathResource;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -36,6 +42,8 @@ class StoryQueryServicePostgresIT {
         schema = "story_api_" + UUID.randomUUID().toString().replace("-", "");
         new JdbcTemplate(adminDataSource).execute("CREATE SCHEMA " + schema);
         jdbc = new JdbcTemplate(dataSource(schema));
+        jdbc.execute("CREATE TABLE story_projection_dirty_sources(source_key TEXT PRIMARY KEY,article_id BIGINT,read_invalidated BOOLEAN DEFAULT false)");
+        jdbc.execute("CREATE TABLE story_read_certificates(story_id UUID PRIMARY KEY,retention_floor TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("CREATE TABLE story_clustering_versions (id BIGINT PRIMARY KEY, version_key VARCHAR(128), status VARCHAR(16))");
         jdbc.execute("""
                 CREATE TABLE articles (id BIGINT PRIMARY KEY, canonical_url TEXT, url_hash VARCHAR(64),
@@ -381,6 +389,240 @@ class StoryQueryServicePostgresIT {
                 .extracting(StorySummary::id).containsExactly(new UUID(1, 2));
     }
 
+    @Test
+    void certifiedReadsRemainExactAcrossExpirySourceChangesMembershipChangesAndActivation() throws Exception {
+        seedReadCertificates(3);
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        assertCertifiedEquivalent("2026-09-01T10:00:00Z"); // Inclusive boundary.
+        assertCertifiedEquivalent("2026-09-01T10:00:00.000001Z"); // Expiry needs no writer/job.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_read_certificates WHERE retention_floor IS NOT NULL", Integer.class))
+                .isEqualTo(3);
+        jdbc.execute("UPDATE articles SET first_seen_at = first_seen_at");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_read_certificates WHERE retention_floor IS NOT NULL", Integer.class))
+                .isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_projection_dirty_sources WHERE read_invalidated", Integer.class))
+                .isZero();
+
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE id = 1", time("2026-08-25T10:00:00Z"));
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates WHERE story_id = ?",
+                OffsetDateTime.class, new UUID(0, 1))).isNull();
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        jdbc.update("UPDATE articles SET canonical_url = 'https://changed.example/2', domain = 'changed.example' WHERE id = 2");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        jdbc.update("UPDATE story_memberships SET current_marker = NULL WHERE article_id = 3");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        StoryPage all = service.stories(0, 2, "priority", "desc");
+        assertThat(all.total()).isEqualTo(3);
+        assertThat(service.stories(100, 2, "priority", "desc").total()).isEqualTo(3);
+        assertThat(service.stories(0, 20, "priority", "desc", new StorySearchCriteria(
+                null, null, "gkg headline 4", null, null, null, null)).stories())
+                .extracting(StorySummary::id).containsExactly(new UUID(1, 1));
+        jdbc.update("UPDATE story_clustering_versions SET status = 'RETIRED' WHERE id = 1");
+        assertThat(service.stories(0, 2, "priority", "desc").total()).isZero();
+        jdbc.update("UPDATE story_clustering_versions SET status = 'ACTIVE' WHERE id = 1");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_read_certificates WHERE retention_floor IS NOT NULL", Integer.class))
+                .isZero();
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+    }
+
+    @Test
+    void missingCertificateInvalidationSerializesBeforeConcurrentCertification() throws Exception {
+        seedReadCertificates(1);
+        jdbc.execute("DELETE FROM story_read_certificates");
+        try (var mutator = dataSource(schema).getConnection(); var executor = Executors.newSingleThreadExecutor()) {
+            mutator.setAutoCommit(false);
+            mutator.createStatement().execute("UPDATE story_memberships SET current_marker = NULL WHERE article_id = 1");
+            var certification = executor.submit(() -> {
+                try (var connection = dataSource(schema).getConnection()) {
+                    connection.createStatement().execute("SET statement_timeout = '5s'");
+                    connection.createStatement().execute("SET application_name = 'gem145-certify'");
+                    connection.createStatement().execute("UPDATE stories SET representative_article_id = representative_article_id");
+                }
+                return true;
+            });
+            awaitCertificateLock("gem145-certify");
+            mutator.commit();
+            assertThat(certification.get(10, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates", OffsetDateTime.class)).isNull();
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+    }
+
+    @Test
+    void invalidationWinsAfterConcurrentCertificationWhenCertificateWasMissing() throws Exception {
+        seedReadCertificates(1);
+        jdbc.execute("DELETE FROM story_read_certificates");
+        try (var publisher = dataSource(schema).getConnection(); var executor = Executors.newSingleThreadExecutor()) {
+            publisher.setAutoCommit(false);
+            publisher.createStatement().execute("UPDATE stories SET representative_article_id = representative_article_id");
+            var invalidation = executor.submit(() -> {
+                try (var connection = dataSource(schema).getConnection()) {
+                    connection.createStatement().execute("SET statement_timeout = '5s'");
+                    connection.createStatement().execute("SET application_name = 'gem145-invalidate'");
+                    connection.createStatement().execute("UPDATE story_memberships SET current_marker = NULL WHERE article_id = 1");
+                }
+                return true;
+            });
+            awaitCertificateLock("gem145-invalidate");
+            publisher.commit();
+            assertThat(invalidation.get(10, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates", OffsetDateTime.class)).isNull();
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+    }
+
+    @Test
+    void cleanTenThousandStoryReadAvoidsAllMembershipValidationWork() throws Exception {
+        seedReadCertificates(10_000);
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        String plan = jdbc.queryForObject("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) "
+                + RetainedStorySql.FROM, String.class, time("2026-08-26T12:00:00Z"), "visible-version");
+        JsonNode parsed = new ObjectMapper().readTree(plan);
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/gem145-clean-plan.json"), plan);
+        assertThat(membershipRows(parsed.get(0).get("Plan"))).isZero();
+        assertThat(relationRows(parsed.get(0).get("Plan"), "articles")).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_read_certificates WHERE retention_floor IS NOT NULL", Integer.class))
+                .isEqualTo(10_000);
+        System.out.println("GEM-145 certified 10000-story count: " + parsed.get(0).get("Execution Time") + " ms; membership rows=0");
+        reportCountPlan("clean-legacy", RetainedStorySql.LEGACY_FROM);
+
+        String pagePlan = jdbc.queryForObject("""
+                EXPLAIN (ANALYZE, FORMAT JSON)
+                WITH selected_page AS (SELECT public_id FROM stories ORDER BY public_id LIMIT 20)
+                SELECT story.public_id
+                """ + RetainedStorySql.PAGE_FROM, String.class,
+                time("2026-08-26T12:00:00Z"), "visible-version");
+        JsonNode page = new ObjectMapper().readTree(pagePlan).get(0).get("Plan");
+        assertThat(page.path("Actual Rows").asInt()).isEqualTo(20);
+        assertThat(largestAppend(page)).as("Hydration only visits the selected page").isLessThanOrEqualTo(20);
+
+        jdbc.execute("UPDATE articles SET first_seen_at = TIMESTAMPTZ '2026-08-25T10:00:00Z' WHERE id <= 100");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        String mixedPlan = jdbc.queryForObject("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) "
+                + RetainedStorySql.FROM, String.class, time("2026-08-26T12:00:00Z"), "visible-version");
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/gem145-mixed-plan.json"), mixedPlan);
+        JsonNode mixed = new ObjectMapper().readTree(mixedPlan).get(0);
+        assertThat(relationRows(mixed.get("Plan"), "articles")).isLessThanOrEqualTo(1_000);
+        System.out.println("GEM-145 1% expired/dirty count: " + mixed.get("Execution Time")
+                + " ms; article rows=" + relationRows(mixed.get("Plan"), "articles"));
+        reportCountPlan("mixed-legacy", RetainedStorySql.LEGACY_FROM);
+
+        jdbc.execute("UPDATE story_read_certificates SET retention_floor = NULL WHERE story_id::text < '00000000-0000-0000-0000-000000005001'");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        reportCountPlan("half-uncertified", RetainedStorySql.FROM);
+        jdbc.execute("UPDATE story_read_certificates SET retention_floor = NULL WHERE story_id::text < '00000000-0000-0000-0000-000000009901'");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        reportCountPlan("99-percent-uncertified", RetainedStorySql.FROM);
+
+        jdbc.execute("UPDATE story_read_certificates SET retention_floor = NULL");
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+        String fallbackPlan = jdbc.queryForObject("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) "
+                + RetainedStorySql.FROM, String.class, time("2026-08-26T12:00:00Z"), "visible-version");
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/gem145-fallback-plan.json"), fallbackPlan);
+        System.out.println("GEM-145 all uncertified count: " + new ObjectMapper().readTree(fallbackPlan).get(0).get("Execution Time") + " ms");
+    }
+
+    private void reportCountPlan(String label, String from) throws Exception {
+        String plan = jdbc.queryForObject("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) "
+                + from, String.class, time("2026-08-26T12:00:00Z"), "visible-version");
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/gem145-" + label + "-plan.json"), plan);
+        JsonNode parsed = new ObjectMapper().readTree(plan).get(0);
+        System.out.println("GEM-145 " + label + " count: " + parsed.get("Execution Time") + " ms");
+    }
+
+    @Test
+    void migrationCreatesPersistentTombstoneForInitiallyInvalidRepresentative() throws Exception {
+        seedReadCertificates(1, true);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_read_certificates", Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates", OffsetDateTime.class)).isNull();
+        assertCertifiedEquivalent("2026-08-26T12:00:00Z");
+    }
+
+    private void awaitCertificateLock(String application) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                    WHERE application_name = ? AND wait_event_type = 'Lock')
+                    """, Boolean.class, application))) return;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("Concurrent certificate operation did not block on its fence");
+    }
+
+    private long membershipRows(JsonNode plan) {
+        return relationRows(plan, "story_memberships");
+    }
+
+    private long largestAppend(JsonNode plan) {
+        long rows = "Append".equals(plan.path("Node Type").asText())
+                ? plan.path("Actual Rows").asLong() : 0;
+        for (JsonNode child : plan.path("Plans")) rows = Math.max(rows, largestAppend(child));
+        return rows;
+    }
+
+    private long relationRows(JsonNode plan, String relation) {
+        long rows = relation.equals(plan.path("Relation Name").asText())
+                ? plan.path("Actual Rows").asLong() * plan.path("Actual Loops").asLong() : 0;
+        for (JsonNode child : plan.path("Plans")) rows += relationRows(child, relation);
+        return rows;
+    }
+
+    private void seedReadCertificates(int count) throws Exception {
+        seedReadCertificates(count, false);
+    }
+
+    private void seedReadCertificates(int count, boolean invalidRepresentative) throws Exception {
+        jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible-version', 'ACTIVE')");
+        jdbc.execute("""
+                INSERT INTO articles SELECT n, 'https://example.org/' || n, 'article-' || n, 'example.org',
+                  TIMESTAMPTZ '2026-09-01T10:00:00Z' + CASE WHEN n > %1$d THEN INTERVAL '1 hour' ELSE INTERVAL '0' END
+                  FROM generate_series(1, %1$d * 2) n;
+                INSERT INTO stories(id, public_id, clustering_version_id, state, effective_from, effective_to,
+                  representative_article_id, representative_canonical_url, representative_domain, representative_first_seen_at,
+                  representative_title, member_count, source_count, independent_report_count)
+                SELECT ('00000000-0000-0000-0000-' || lpad(id::text,12,'0'))::uuid,
+                  ('00000000-0000-0001-0000-' || lpad(id::text,12,'0'))::uuid, 1, 'ACTIVE',
+                  first_seen_at, first_seen_at + INTERVAL '1 hour', id, canonical_url, domain, first_seen_at,
+                  'Stored headline ' || id, 2, 1, 2 FROM articles WHERE id <= %1$d;
+                INSERT INTO story_memberships(story_id, clustering_version_id, article_id, current_marker, article_ref, article_input_fingerprint)
+                SELECT ('00000000-0000-0000-0000-' || lpad((((id-1) %% %1$d)+1)::text,12,'0'))::uuid,
+                  1, id, 1, url_hash, url_hash FROM articles;
+                INSERT INTO story_article_inputs SELECT 1, url_hash, url_hash, first_seen_at, url_hash,
+                  'Normalized headline ' || id FROM articles;
+                INSERT INTO gdelt_gkg(id, article_id, source_timestamp, page_title)
+                SELECT id, id, first_seen_at, 'GKG headline ' || id FROM articles;
+                INSERT INTO story_locations(story_id, rank, name, country_code, latitude, longitude)
+                SELECT id, 1, 'Berlin', 'GM', 52, 13 FROM stories;
+                """.formatted(count));
+        if (invalidRepresentative) jdbc.execute("UPDATE stories SET representative_article_id = 999999");
+        jdbc.execute("DROP TABLE story_read_certificates");
+        jdbc.execute("ALTER TABLE story_projection_dirty_sources DROP COLUMN read_invalidated");
+        jdbc.execute(new ClassPathResource("db/migration/V48_1__cover_story_api_reads.sql")
+                .getContentAsString(StandardCharsets.UTF_8));
+        jdbc.execute(new ClassPathResource("db/migration/V48_2__certify_current_story_reads.sql")
+                .getContentAsString(StandardCharsets.UTF_8));
+        jdbc.execute("CREATE UNIQUE INDEX story_locations_primary ON story_locations(story_id, rank)");
+        jdbc.execute("CREATE INDEX idx_articles_first_seen ON articles(first_seen_at)");
+        jdbc.execute("CREATE INDEX idx_current_member_article ON story_memberships(article_id,story_id) WHERE current_marker=1");
+        jdbc.execute("CREATE INDEX idx_gkg_article ON gdelt_gkg(article_id)");
+        jdbc.execute("ANALYZE articles; ANALYZE stories; ANALYZE story_memberships; ANALYZE story_read_certificates; ANALYZE story_projection_dirty_sources");
+    }
+
+    private void assertCertifiedEquivalent(String cutoff) {
+        String columns = "SELECT story.public_id, story.representative_article_id, story.representative_canonical_url, "
+                + "story.representative_domain, story.representative_first_seen_at, story.representative_title, "
+                + "story.effective_from, story.effective_to, story.member_count, story.source_count, "
+                + "story.independent_report_count, primary_location.country_code ";
+        String order = " ORDER BY story.public_id";
+        assertThat(jdbc.queryForList(columns + RetainedStorySql.FROM + order, time(cutoff), "visible-version"))
+                .isEqualTo(jdbc.queryForList(columns + RetainedStorySql.LEGACY_FROM + order, time(cutoff), "visible-version"));
+        assertThat(jdbc.queryForList(columns + RetainedStorySql.MAP_FROM + order, time(cutoff), "visible-version"))
+                .isEqualTo(jdbc.queryForList(columns + RetainedStorySql.LEGACY_MAP_FROM + order, time(cutoff), "visible-version"));
+    }
+
     private void completeMembershipInputs() {
         jdbc.execute("""
                 UPDATE story_memberships member
@@ -422,6 +664,7 @@ class StoryQueryServicePostgresIT {
             url += (url.contains("?") ? "&" : "?") + "currentSchema=" + currentSchema;
         }
         postgres.setUrl(url);
+        postgres.setOptions("-c jit=off -c statement_timeout=5000");
         postgres.setUser(System.getProperty("it.postgres.username", "gne"));
         postgres.setPassword(System.getProperty("it.postgres.password", "gne"));
         return postgres;
