@@ -74,15 +74,14 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
     ({ id, longitude, latitude }) => [id, [longitude, latitude] as [number, number]],
   )), [locatedPositions]);
   const storyCoordinatesRef = useRef(storyCoordinates);
-  storyCoordinatesRef.current = storyCoordinates;
-  dataRef.current = {
+  const data = useMemo<GeoJSON.FeatureCollection<GeoJSON.Point>>(() => ({
     type: "FeatureCollection",
     features: locatedPositions.map((position) => ({
       type: "Feature",
       geometry: { type: "Point", coordinates: [position.longitude, position.latitude] },
       properties: { storyId: position.id },
     })),
-  };
+  }), [locatedPositions]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -292,6 +291,9 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
   }, [worldViewReset]);
 
   useEffect(() => {
+    // Map events must see committed positions and their matching loader generation.
+    dataRef.current = data;
+    storyCoordinatesRef.current = storyCoordinates;
     renderVersion.current++;
     awaitingSource.current = true;
     markerLoader.current?.abort();
@@ -299,7 +301,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
     setMarkerError(undefined);
     (mapRef.current?.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(dataRef.current);
     if (!dataRef.current.features.length) queueMicrotask(() => void renderMarkersRef.current?.());
-  }, [locatedPositions]);
+  }, [data, storyCoordinates]);
 
   useEffect(() => { void renderMarkersRef.current?.(); }, [selectedId]);
 

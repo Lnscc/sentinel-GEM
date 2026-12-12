@@ -73,6 +73,7 @@ for (const width of [800, 960, 1280, 1600]) {
     await expect(page).toHaveURL(/q=/);
     const countries = page.getByRole("combobox", { name: "Land", exact: true });
     await countries.fill("Königreich");
+    await expect(page.getByRole("option", { name: country, exact: true })).toBeVisible();
     await countries.press("ArrowDown");
     await countries.press("Enter");
     await expect(countries).toHaveValue(country);
@@ -115,6 +116,29 @@ for (const width of [800, 960, 1280, 1600]) {
     });
   });
 }
+
+test("wählt das Land per Tastatur nach einer verzögerten Länderantwort", async ({ page }) => {
+  let release!: () => void;
+  let requested = false;
+  const ready = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/stories/countries", async (route) => {
+    requested = true;
+    await ready;
+    await route.fulfill({ json: [{ code: "UK", name: country }] });
+  });
+  await page.setViewportSize({ width: 960, height: 700 });
+  await page.goto("/");
+  const countries = page.getByRole("combobox", { name: "Land", exact: true });
+  await countries.fill("Königreich");
+  await expect.poll(() => requested).toBe(true);
+  await expect(page.getByRole("option", { name: country, exact: true })).toHaveCount(0);
+  release();
+  await expect(page.getByRole("option", { name: country, exact: true })).toBeVisible();
+  await countries.press("ArrowDown");
+  await countries.press("Enter");
+  await expect(countries).toHaveValue(country);
+  await expect(page).toHaveURL(/country=UK/);
+});
 
 test("800px: Leerzustand, Fehler und Größenänderung bleiben erreichbar", async ({ page }) => {
   await page.setViewportSize({ width: 800, height: 600 });

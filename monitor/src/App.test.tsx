@@ -1,3 +1,4 @@
+import { startTransition, Suspense, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -226,6 +227,41 @@ describe("Globales Lagebild", () => {
     expect(markerCalls()).toHaveLength(metadataBeforePan);
     expect(mapLibre.setData).toHaveBeenCalledTimes(sourceWrites);
     expect(screen.getByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" })).toBe(marker);
+  });
+
+  it("lädt Metadaten erst nach dem Commit neuer Positionen und nicht aus einem verworfenen Render", async () => {
+    const { default: LiveMap } = await import("./features/live-map/LiveMap");
+    const nextPositions = [{ id: "next", latitude: 52.52, longitude: 13.405 }];
+    mapLibre.state.visibleFeatures = [{ type: "Feature", geometry: { type: "Point", coordinates: [13.405, 52.52] }, properties: { storyId: "next" } }];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => response([{ id: "next", title: "Neues Ereignis", imageUrl: null }]));
+    let update!: (positions: typeof nextPositions) => void;
+    let blocked = false;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const onSelect = vi.fn();
+    const onBoundsChange = vi.fn();
+    function CommitGate() { if (blocked) throw pending; return null; }
+    function Harness() {
+      const [positions, setPositions] = useState<typeof nextPositions>([]);
+      update = setPositions;
+      return <Suspense fallback={<p>Neue Karte wird vorbereitet</p>}>
+        <LiveMap positions={positions} worldViewReset={0} onSelect={onSelect} onBoundsChange={onBoundsChange} />
+        <CommitGate />
+      </Suspense>;
+    }
+    render(<Harness />);
+    await waitFor(() => expect(mapLibre.addSource).toHaveBeenCalled());
+    act(() => { blocked = true; startTransition(() => update(nextPositions)); });
+    await act(async () => {
+      mapLibre.handlers.get("render")?.();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    const requestsBeforeCommit = fetchMock.mock.calls.length;
+    await act(async () => { blocked = false; release(); });
+
+    expect(requestsBeforeCommit).toBe(0);
+    expect(await screen.findByRole("button", { name: "Ereignis: Neues Ereignis" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("zeigt Fehler der Kartenpositionen unabhängig von der erfolgreichen Liste", async () => {
