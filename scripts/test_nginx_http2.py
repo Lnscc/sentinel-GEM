@@ -103,6 +103,7 @@ class NginxTlsTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="gem141-http2-") as temporary:
             fixture = Path(temporary)
+            fixture.chmod(0o755)  # Bind-mounted static files must be reachable by nginx workers on Linux.
             subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                             "-subj", "/CN=localhost", "-keyout", str(fixture / "key.pem"),
                             "-out", str(fixture / "cert.pem")], check=True, stdout=subprocess.DEVNULL,

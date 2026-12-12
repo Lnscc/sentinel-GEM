@@ -28,6 +28,7 @@ def main():
     config += "}\n"
     name = "gem139-compression-" + uuid.uuid4().hex[:8]
     with tempfile.TemporaryDirectory(prefix="gem139-compression-") as temporary:
+        Path(temporary).chmod(0o755)  # nginx workers must traverse the bind-mounted fixture on Linux.
         config_path = Path(temporary) / "default.conf"
         config_path.write_text(config, encoding="utf-8")
         (Path(temporary) / "stories.json").write_bytes(body)
