@@ -286,12 +286,84 @@ class StoryPromotionPostgresIT {
                 .hasMessageContaining("incomplete or incompatible");
     }
 
+    @Test
+    void promotionAndConcurrentArticleInvalidationLockQueueBeforeCertificates() throws Exception {
+        seed(VERSION_24, false);
+        publish();
+        long target = versionId(VERSION_24);
+        long article = jdbc.queryForObject("""
+                SELECT member.article_id FROM story_memberships member
+                WHERE member.clustering_version_id = ? AND member.current_marker = 1
+                ORDER BY member.article_id LIMIT 1
+                """, Long.class, target);
+        UUID story = jdbc.queryForObject("""
+                SELECT story_id FROM story_memberships
+                WHERE clustering_version_id = ? AND article_id = ? AND current_marker = 1
+                """, UUID.class, target, article);
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates WHERE story_id = ?",
+                OffsetDateTime.class, story)).isNotNull();
+
+        var promotionSource = (PGSimpleDataSource) postgresDataSource(schemaName);
+        String application = "promotion-cert-" + UUID.randomUUID();
+        promotionSource.setApplicationName(application);
+        promotionSource.setOptions("-c statement_timeout=10000");
+        var promotion = promotion(promotionSource);
+        var labels = holdout(false);
+        var review = promotion.review(target, labels);
+
+        try (var source = dataSource.getConnection(); var executor = Executors.newSingleThreadExecutor()) {
+            source.setAutoCommit(false);
+            source.createStatement().execute("SET LOCAL statement_timeout = '10s'");
+            int sourcePid;
+            try (var result = source.createStatement().executeQuery("SELECT pg_backend_pid()")) {
+                result.next();
+                sourcePid = result.getInt(1);
+            }
+            try (var lock = source.prepareStatement("""
+                    SELECT source_key FROM story_projection_dirty_sources
+                    WHERE source_key = ? FOR UPDATE
+                    """)) {
+                lock.setString(1, "a:" + article);
+                try (var result = lock.executeQuery()) {
+                    assertThat(result.next()).isTrue();
+                }
+            }
+            var promoted = executor.submit(() -> promotion.promote(review, labels, approval()));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            boolean waitingOnSource = false;
+            while (System.nanoTime() < deadline) {
+                waitingOnSource = Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                          WHERE application_name = ? AND ? = ANY(pg_blocking_pids(pid)))
+                        """, Boolean.class, application, sourcePid));
+                if (waitingOnSource) break;
+                Thread.sleep(10);
+            }
+            assertThat(waitingOnSource).as("promotion reaches the source row held by the writer").isTrue();
+            try (var update = source.prepareStatement("UPDATE articles SET first_seen_at = first_seen_at - interval '1 second' WHERE id = ?")) {
+                update.setLong(1, article);
+                assertThat(update.executeUpdate()).isOne();
+            }
+            source.commit();
+            assertThat(promoted.get(10, TimeUnit.SECONDS)).isEqualTo(StoryPromotionService.Outcome.PROMOTED);
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM story_clustering_versions WHERE id = ?", String.class, target))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT retention_floor FROM story_read_certificates WHERE story_id = ?",
+                OffsetDateTime.class, story)).isNull();
+    }
+
     private StoryPromotionService promotion() {
-        var repository = new StorySnapshotRepository(jdbc);
-        var manager = new DataSourceTransactionManager(dataSource);
-        return new StoryPromotionService(jdbc, repository,
-                new StoryPublisher(jdbc, repository, manager, new SimpleMeterRegistry(),
-                        new StoryLocationMaterializer(jdbc)), manager);
+        return promotion(dataSource);
+    }
+
+    private StoryPromotionService promotion(DataSource source) {
+        var template = new JdbcTemplate(source);
+        var repository = new StorySnapshotRepository(template);
+        var manager = new DataSourceTransactionManager(source);
+        return new StoryPromotionService(template, repository,
+                new StoryPublisher(template, repository, manager, new SimpleMeterRegistry(),
+                        new StoryLocationMaterializer(template)), manager);
     }
 
     private void seed(String version, boolean changed) {

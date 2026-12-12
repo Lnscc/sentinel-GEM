@@ -99,7 +99,10 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER invalidate_activated_story_reads
+-- PostgreSQL fires same-event triggers alphabetically. Run after V39's
+-- track_story_projection_activation so promotion and article invalidation both
+-- acquire dirty-source locks before read-certificate locks.
+CREATE TRIGGER track_story_read_activation
 AFTER UPDATE OF status ON story_clustering_versions
 FOR EACH ROW WHEN (NEW.status = 'ACTIVE' AND OLD.status <> NEW.status)
 EXECUTE FUNCTION invalidate_activated_story_reads();
