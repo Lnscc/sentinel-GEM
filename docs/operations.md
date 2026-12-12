@@ -75,7 +75,6 @@ weiterhin den direkten Engine-Proxy).
 Die Aenderung wird mit dem Monitor-Image ausgeliefert; Rueckweg ist dessen
 vorherige Image-Version.
 
-<<<<<<< HEAD
 Statische JavaScript-, CSS-, SVG- und HTML-Dateien werden ebenfalls ausgehandelt
 mit gzip ausgeliefert. Bilder bleiben unkomprimiert. Die gleiche lokale Pruefung
 deckt statische Dateien, `Via`, `identity` und `gzip;q=0` ab. Der Browser muss HTTP/2
@@ -120,7 +119,6 @@ unabhaengigen, noch nicht ausgelieferten V49 eingeordnet und muss bei veraendert
 Releasereihenfolge vor Anwendung erneut geprueft werden.
 Der [lokale Ladezeitnachweis](performance/GEM-139-followup-2026-12-12.md) trennt
 Buildgroessen, synthetische SQL-Vergleiche und die noch offene Produktionsabnahme.
-=======
 ## Begrenzte Snapshot-Hintergrundarbeit
 
 Neue Snapshots speichern ihre exakte Artikelmenge aus den bereits kanonisch
@@ -138,7 +136,6 @@ Legacy-Vorbereitung auf zwei Seiten je Poll; bestehende Checkpoints und Zeitlimi
 bleiben erhalten. Unter realer Verarbeitung sowohl API-p95 als auch dauerhaften
 Bereinigungsrueckstand beobachten; kurze lokale Abfragen allein belegen keine
 ausreichende Produktionskapazitaet.
->>>>>>> d88739c (perf: bound snapshot work and avoid member rereads (GEM-146))
 
 ## Start
 
