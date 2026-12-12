@@ -40,6 +40,14 @@ abgelegt. Der erste Abruf kann deshalb länger dauern. Nachfolgende Abrufe nutze
 den Dateicache und zusätzlich den Browsercache. Ein Browser kann eine bereits
 geladene Vorschau bis zum Ablauf seiner Cachefrist noch lokal besitzen.
 
+Fehlgeschlagene Downloads oder Bilddekodierungen werden für 30 Sekunden im
+Arbeitsspeicher gemerkt. Wiederholte Abrufe derselben Quelle liefern währenddessen
+weiterhin 502, ohne erneut einen externen Download oder eine Dekodierung zu starten.
+Der Fehlercache enthält höchstens 1.024 Quellen und verdrängt danach den ältesten
+Eintrag; er wird nicht auf Platte gespeichert. Nach Fristablauf ist ein neuer
+Versuch möglich. Volle Warteschlangen, fehlende Erzeugungsplätze und lokale
+Dateicache-Fehler werden nicht als Quellenfehler gespeichert.
+
 ## Speicher und Bereinigung
 
 | Einstellung | Standard | Zweck |
