@@ -1,13 +1,17 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Alert, Box, Paper, Stack, Typography } from "@mui/material";
 import StoryEventList from "./StoryEventList";
-import LiveMap, { type MapBounds } from "../live-map/LiveMap";
+import type { MapBounds } from "../live-map/LiveMap";
 import useMapPositions from "../live-map/useMapPositions";
 import StoryDetails from "./StoryDetails";
 import StoryFilters, { DEFAULT_FILTERS, type StoryFilterValues } from "./StoryFilters";
 import { readLagebildUrl } from "./lagebildUrlState";
 import useLagebildUrlSync from "./useLagebildUrlSync";
 import useStories from "./useStories";
+
+const LiveMap = lazy(() => import("../live-map/LiveMap").catch(() => ({
+  default: () => <Alert severity="error">Die Karte konnte nicht geladen werden. Die Ereignisliste bleibt verfügbar.</Alert>,
+})));
 
 export default function StoryOverview() {
   const [initialUrlState] = useState(() => readLagebildUrl(window.location.search));
@@ -18,8 +22,12 @@ export default function StoryOverview() {
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const returnPosition = useRef<{ top: number; listTop: number; id: string } | undefined>(undefined);
-  const { page, countries, countriesError, error, isLoading, lastLoadedAt, refreshKey, refresh } = useStories(filters, mapBounds);
-  const mapData = useMapPositions(filters, refreshKey);
+  const { page, countries, countriesError, loadCountries, error, isLoading, lastLoadedAt, refreshKey, refresh } = useStories(filters, mapBounds);
+  const [mapEnabled, setMapEnabled] = useState(false);
+  useEffect(() => {
+    if (page || error || lastLoadedAt) setMapEnabled(true);
+  }, [page, error, lastLoadedAt]);
+  const mapData = useMapPositions(filters, refreshKey, mapEnabled);
 
   useLagebildUrlSync({ filters, mapBounds, selectedId });
 
@@ -63,12 +71,14 @@ export default function StoryOverview() {
     <Box component="main" sx={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0, minHeight: 0, px: { xs: 2, lg: 4 }, pt: 2, pb: 3, overflowWrap: "anywhere", "@media (min-width:800px) and (min-height:600px)": { overflow: "hidden" } }}>
       <Stack direction={{ xs: "column", lg: "row" }} spacing={2} sx={{ alignItems: { xs: "stretch", lg: "center" }, mb: 1.5, flexShrink: 0 }}>
         <Box sx={{ minWidth: 150 }}><Typography variant="overline" color="primary.main">Weltweit</Typography><Typography variant="h3">Globales Lagebild</Typography></Box>
-        <Box sx={{ flex: 1, minWidth: 0 }}><StoryFilters filters={filters} countries={countries} error={countriesError} onChange={changeFilters} onReset={resetFilters} mapFilterActive={Boolean(mapBounds)} onWorldView={worldView} /></Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}><StoryFilters filters={filters} countries={countries} error={countriesError} onCountriesOpen={loadCountries} onChange={changeFilters} onReset={resetFilters} mapFilterActive={Boolean(mapBounds)} onWorldView={worldView} /></Box>
       </Stack>
 
       <Paper component="section" aria-label="Globales Lagebild" variant="outlined" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minHeight: 0, overflow: "hidden", borderRadius: 2.5, boxShadow: "0 16px 40px rgba(20,45,34,.09)", "@media (min-width:800px) and (min-height:600px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 360px)", flex: 1 } }}>
         <Box component="section" aria-label="Weltkarte" sx={{ position: "relative", minWidth: 0, height: "clamp(280px, 50svh, 480px)", bgcolor: "#dbeae3", "@media (min-width:800px) and (min-height:600px)": { height: "auto", minHeight: 0 } }}>
-          <LiveMap positions={mapData.positions} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
+          {mapEnabled && <Suspense fallback={<Box role="status" sx={{ p: 2 }}>Karte wird vorbereitet …</Box>}>
+            <LiveMap positions={mapData.positions} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
+          </Suspense>}
           {mapData.isLoading && mapData.positions.length === 0 && <Box sx={{ position: "absolute", top: 16, left: 16, right: 64, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }} role="status">Kartenereignisse werden geladen …</Box>}
           {mapData.error && <Alert severity="error" sx={{ position: "absolute", top: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenereignisse konnten nicht geladen werden. {mapData.error}</Alert>}
         </Box>

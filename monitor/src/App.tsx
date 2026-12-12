@@ -1,7 +1,13 @@
-import { Box, Link, Typography } from "@mui/material";
-import ExplorePage from "./features/explore/ExplorePage";
+import { lazy, Suspense } from "react";
+import { Alert, Box, Link, Typography } from "@mui/material";
 import StoryOverview from "./features/stories/StoryOverview";
-import StatisticsPage from "./features/statistics/StatisticsPage";
+
+function ViewUnavailable() {
+  return <Alert severity="error">Die Ansicht konnte nicht geladen werden. Bitte lade die Seite erneut.</Alert>;
+}
+
+const ExplorePage = lazy(() => import("./features/explore/ExplorePage").catch(() => ({ default: ViewUnavailable })));
+const StatisticsPage = lazy(() => import("./features/statistics/StatisticsPage").catch(() => ({ default: ViewUnavailable })));
 
 export default function App() {
   const isExplore = /^\/explore\/?$/.test(window.location.pathname);
@@ -39,7 +45,9 @@ export default function App() {
         </Box>
         <Typography variant="caption" color="text.secondary">Daten der letzten sieben Tage</Typography>
       </Box>
-      {isStatistics ? <StatisticsPage /> : isExplore ? <ExplorePage /> : <StoryOverview />}
+      <Suspense fallback={<Box role="status" sx={{ p: 3 }}>Ansicht wird geladen …</Box>}>
+        {isStatistics ? <StatisticsPage /> : isExplore ? <ExplorePage /> : <StoryOverview />}
+      </Suspense>
     </Box>
   );
 }

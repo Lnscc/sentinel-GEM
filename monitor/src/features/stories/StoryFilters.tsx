@@ -2,11 +2,11 @@ import { Autocomplete, Button, MenuItem, Stack, TextField } from "@mui/material"
 
 export type StoryFilterValues = { query: string; hours: string; country: string };
 export type CountryOption = { code: string; name: string };
-type Props = { filters: StoryFilterValues; countries: CountryOption[]; error?: string; onChange: (filters: StoryFilterValues) => void; onReset: () => void; mapFilterActive: boolean; onWorldView: () => void };
+type Props = { filters: StoryFilterValues; countries: CountryOption[]; error?: string; onCountriesOpen?: () => void; onChange: (filters: StoryFilterValues) => void; onReset: () => void; mapFilterActive: boolean; onWorldView: () => void };
 
 export const DEFAULT_FILTERS: StoryFilterValues = { query: "", hours: "24", country: "" };
 
-export default function StoryFilters({ filters, countries, error, onChange, onReset, mapFilterActive, onWorldView }: Props) {
+export default function StoryFilters({ filters, countries, error, onCountriesOpen, onChange, onReset, mapFilterActive, onWorldView }: Props) {
   const set = (name: keyof StoryFilterValues, value: string) => onChange({ ...filters, [name]: value });
   const selectedCountry = countries.find(({ code }) => code === filters.country)
     ?? (filters.country ? { code: filters.country, name: "Land nicht verfügbar" } : null);
@@ -16,6 +16,7 @@ export default function StoryFilters({ filters, countries, error, onChange, onRe
       <TextField label="Suche" type="search" size="small" value={filters.query} onChange={(event) => set("query", event.target.value)} placeholder="Thema, Ort oder Quelle" sx={{ flex: "1 1 180px", minWidth: 0 }} />
       <Autocomplete
         options={countries}
+        onOpen={onCountriesOpen}
         value={selectedCountry}
         onChange={(_, country) => set("country", country?.code ?? "")}
         getOptionLabel={({ name }) => name}

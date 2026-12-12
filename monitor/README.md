@@ -53,3 +53,19 @@ npm run preview
 The static build is written to `dist`. `npm run preview` uses the same
 `ENGINE_URL` proxy. When serving `dist` elsewhere, configure that server to
 forward `/api` to the engine.
+
+The initial Lagebild bundle excludes MapLibre and the Explore/Statistics views.
+The map has its own loading boundary, so loading its code does not suspend the
+story list. Its first load follows the first story response or error; once
+enabled, it stays mounted during retries and refreshes, preserving the camera.
+Country options load on filter interaction or an existing country
+filter. Visible map markers share a four-request thumbnail queue; each cluster's
+first preview has priority over its two supplementary images. Offscreen requests
+are canceled and unused object URLs are released. Metadata batches update markers
+progressively rather than waiting for every batch to finish.
+If the HTTPS gateway adds a Content Security Policy, its `img-src` must permit
+`blob:` for the decoded map previews; their network requests remain same-origin.
+
+The production nginx template negotiates gzip for static text files and API JSON.
+HTTP/2 must additionally be enabled at the outer HTTPS proxy; see
+[`docs/operations.md`](../docs/operations.md).

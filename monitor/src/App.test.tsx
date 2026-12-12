@@ -81,6 +81,7 @@ const mockFetch = (implementation: typeof fetch, mapResponses: Partial<Record<"p
       const value = fixtures.get(id);
       return value ? [{ id, title: value.representativeArticle.title, imageUrl: value.representativeArticle.mainImageUrl ? (value.representativeArticle.mainImageUrl.endsWith("updated.jpg") ? updatedThumbnail : thumbnail) : null }] : [];
     }));
+    if (url.pathname.endsWith("/thumbnail")) return Promise.resolve(new Response(new Uint8Array([1]), { headers: { "Content-Type": "image/jpeg" } }));
     const result = implementation(input, init);
     if (url.pathname === "/api/stories") latestList = result;
     return result;
@@ -92,9 +93,14 @@ describe("Globales Lagebild", () => {
   beforeEach(() => {
     mapLibre.setMarkerCoordinates.mockClear();
     vi.stubGlobal("IntersectionObserver", class {
-      observe(target: HTMLElement) { target.inert = false; }
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(target: HTMLElement) { target.inert = false; this.callback([{ target, isIntersecting: true } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
       unobserve() {}
       disconnect() {}
+    });
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = vi.fn(() => "blob:thumbnail-" + Math.random());
+      static revokeObjectURL = vi.fn();
     });
   });
   beforeEach(() => { vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); mapLibre.handlers.clear(); mapLibre.state.queryFeatures = null; mapLibre.state.visibleFeatures = null; mapLibre.state.bounds = [-180, -90, 180, 90]; mapLibre.addSource.mockClear(); mapLibre.addLayer.mockClear(); mapLibre.setData.mockClear(); mapLibre.remove.mockClear(); mapLibre.easeTo.mockClear(); mapLibre.getClusterExpansionZoom.mockReset().mockImplementation(() => Promise.resolve(5)); });
@@ -127,6 +133,41 @@ describe("Globales Lagebild", () => {
     expect(screen.getAllByText(/2 Artikel · 2 Quellen/)).toHaveLength(2);
   });
 
+  it("lädt Länder erst beim Öffnen des Filters, während Ereignisse bereits nutzbar sind", async () => {
+    const fetchMock = mockFetch(() => response({ stories: [story], total: 1 }));
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("heading", { name: "Ein wichtiges Ereignis" });
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/stories/countries")).toBe(false);
+
+    await user.click(screen.getByRole("combobox", { name: "Land" }));
+    expect(await screen.findByRole("option", { name: "Deutschland" })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/stories/countries")).toHaveLength(1);
+  });
+
+  it("behält die Karte beim erneuten Laden nach einem Fehler der ersten Liste", async () => {
+    let release!: (response: Response) => void;
+    const retry = new Promise<Response>((resolve) => { release = resolve; });
+    let requests = 0;
+    mockFetch(() => ++requests === 1 ? response({}, false) : retry, { positions: () => response([]) });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByText(/Die Ereignisse konnten nicht geladen werden/);
+    const canvas = await screen.findByLabelText("Interaktive Weltkarte der aktuellen Ereignisse");
+    mapLibre.state.bounds = [10, 40, 20, 50];
+
+    await user.click(screen.getByRole("button", { name: "Aktualisieren" }));
+    await waitFor(() => expect(requests).toBe(2));
+    expect(screen.getByLabelText("Interaktive Weltkarte der aktuellen Ereignisse")).toBe(canvas);
+    expect(mapLibre.remove).not.toHaveBeenCalled();
+    expect(mapLibre.state.bounds).toEqual([10, 40, 20, 50]);
+
+    await act(async () => { release(await response({ stories: [], total: 0 })); });
+    await screen.findByText("Kein Ereignis passt zu diesen Filtern.");
+    expect(screen.getByLabelText("Interaktive Weltkarte der aktuellen Ereignisse")).toBe(canvas);
+    expect(mapLibre.remove).not.toHaveBeenCalled();
+  });
+
   it("lädt Ereignisse automatisch nach und erhält Karten- und Auswahlzustand", async () => {
     let automaticRefresh: (() => void) | undefined;
     vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, timeout?: number) => {
@@ -142,6 +183,7 @@ describe("Globales Lagebild", () => {
     const user = userEvent.setup();
     renderApp();
     await screen.findByRole("heading", { name: "Ein wichtiges Ereignis" });
+    await screen.findByLabelText("Interaktive Weltkarte der aktuellen Ereignisse");
 
     mapLibre.state.bounds = [2, 48, 15, 55];
     mapLibre.handlers.get("moveend")?.();
@@ -203,7 +245,7 @@ describe("Globales Lagebild", () => {
     fail = false;
     act(() => mapLibre.handlers.get("render")?.());
     expect(await screen.findByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("behält bei Aktualisierungsfehlern die Daten und bietet einen erneuten Versuch an", async () => {
@@ -428,7 +470,7 @@ describe("Globales Lagebild", () => {
     mapLibre.handlers.get("render")?.();
     const marker = await screen.findByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" });
     expect(marker.querySelector(".live-map-marker__image")).toBeInTheDocument();
-    expect(marker.querySelector("img")).toHaveAttribute("src", thumbnail);
+    await waitFor(() => expect(marker.querySelector("img")).toHaveAttribute("data-source", thumbnail));
     expect(marker.parentElement).not.toHaveAttribute("style");
     expect(screen.getByRole("button", { name: "Ereignis: Ein anderes Ereignis" }).querySelector("img")).toBeNull();
     await user.click(marker);
@@ -468,6 +510,7 @@ describe("Globales Lagebild", () => {
     renderApp();
     const marker = await screen.findByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" });
     const otherMarker = screen.getByRole("button", { name: "Ereignis: Ein anderes Ereignis" });
+    await waitFor(() => expect(marker.querySelector("img")).not.toBeNull());
     const image = marker.querySelector("img");
 
     mapLibre.state.bounds = [2, 48, 15, 55];
@@ -535,6 +578,7 @@ describe("Globales Lagebild", () => {
     const user = userEvent.setup();
     renderApp();
     const cluster = await screen.findByRole("button", { name: "Cluster mit 2 Ereignissen" });
+    await waitFor(() => expect(cluster.querySelector("img")).not.toBeNull());
     const image = cluster.querySelector("img");
     await act(async () => { mapLibre.handlers.get("render")?.(); });
     expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" })).toBe(cluster);
@@ -555,7 +599,7 @@ describe("Globales Lagebild", () => {
     await user.click(screen.getByRole("button", { name: "Aktualisieren" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Aktualisieren" })).toBeEnabled());
     await act(async () => { mapLibre.handlers.get("render")?.(); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" }).querySelector("img")).toHaveAttribute("src", updatedThumbnail));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" }).querySelector("img")).toHaveAttribute("data-source", updatedThumbnail));
   });
 
   it("stellt nach einem Filterwechsel keine veralteten asynchronen Cluster wieder her", async () => {
@@ -705,9 +749,11 @@ describe("Globales Lagebild", () => {
   it("bildet Lade-, Leer- und Fehlerzustände mit Produktbegriffen ab", async () => {
     let resolveFetch!: (value: Response) => void;
     const pending = new Promise<Response>((resolve) => { resolveFetch = resolve; });
-    mockFetch(() => pending);
+    const fetchMock = mockFetch(() => pending);
     const view = renderApp();
     expect(screen.getByRole("status")).toHaveTextContent("Kartenereignisse werden geladen");
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/map-positions"))).toBe(false);
+    expect(mapLibre.addSource).not.toHaveBeenCalled();
     resolveFetch(await response({ stories: [], total: 0 }));
     expect(await screen.findByText("Kein Ereignis passt zu diesen Filtern.")).toBeInTheDocument();
     expect(await screen.findByLabelText("Interaktive Weltkarte der aktuellen Ereignisse")).toBeInTheDocument();
@@ -716,5 +762,6 @@ describe("Globales Lagebild", () => {
     mockFetch(() => response({}, false));
     renderApp();
     expect(await screen.findByRole("alert")).toHaveTextContent("Die Ereignisse konnten nicht geladen werden. HTTP 500");
+    expect(await screen.findByLabelText("Interaktive Weltkarte der aktuellen Ereignisse")).toBeInTheDocument();
   });
 });

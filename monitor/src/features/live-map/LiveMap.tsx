@@ -141,7 +141,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
       const { lng: centerLongitude } = map.getCenter();
       // Rendered-feature queries omit points in the tile buffer beyond the tile edge.
       const features = map.querySourceFeatures(SOURCE);
-      const unique = new Map<string, { feature: (typeof features)[number]; coordinates: [number, number] }>();
+      const unique = new Map<string, { feature: (typeof features)[number]; coordinates: [number, number]; visible: boolean }>();
       for (const feature of features) {
         if (feature.geometry.type !== "Point") continue;
         const isCluster = !!feature.properties.cluster;
@@ -153,7 +153,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
         const { x, y } = map.project([centerLongitude + normalizeLongitude(longitude - centerLongitude), latitude]);
         if (x < -MARKER_PADDING || x > clientWidth + MARKER_PADDING || y < -MARKER_PADDING || y > clientHeight + MARKER_PADDING) continue;
         const id = isCluster ? `cluster-${feature.properties.cluster_id}` : `story-${feature.properties.storyId}`;
-        if (!unique.has(id)) unique.set(id, { feature, coordinates });
+        if (!unique.has(id)) unique.set(id, { feature, coordinates, visible: x >= 0 && x <= clientWidth && y >= 0 && y <= clientHeight });
       }
       const key = JSON.stringify([selectedIdRef.current, [...unique.keys()].sort().map((id) => [id, unique.get(id)?.coordinates])]);
       if (lastQuery?.loader === loader && lastQuery.key === key) return;
@@ -162,7 +162,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
       const version = ++renderVersion.current;
       const created: RenderedMarker[] = [];
       try {
-        const entries = await Promise.all([...unique.values()].map(async ({ feature, coordinates }) => {
+        const entries = await Promise.all([...unique.values()].sort((left, right) => Number(right.visible) - Number(left.visible)).map(async ({ feature, coordinates }) => {
           if (feature.properties.cluster) {
             const clusterId = Number(feature.properties.cluster_id);
             const leaves = clusterLeaves.get(clusterId) ?? source.getClusterLeaves(clusterId, 3, 0)
@@ -173,7 +173,9 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
           return { feature, coordinates, clusterId: undefined, ids: [String(feature.properties.storyId)] };
         }));
         if (version !== renderVersion.current) return;
+        loader.retain(entries.flatMap(({ ids }) => ids));
         const renderLoaded = () => {
+          if (version !== renderVersion.current) return;
           const details = loader.cache;
           const previous = new Map(markersRef.current.map((marker) => [marker.signature, marker]));
           const markerFor = (content: ReactNode, coordinates: [number, number], signature: string, clusterId?: number) => {
@@ -233,7 +235,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
         };
         const missing = entries.flatMap(({ ids }) => ids.filter((id) => !loader.cache.has(id)));
         if (missing.length && markersRef.current.every((marker) => marker.loader === loader)) renderLoaded();
-        await loader.load(missing);
+        await loader.load(missing, renderLoaded);
         if (version !== renderVersion.current) return;
         renderLoaded();
         setMarkerError(undefined);
@@ -302,7 +304,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
   useEffect(() => { void renderMarkersRef.current?.(); }, [selectedId]);
 
   return <>
-    <Box ref={container} sx={{ position: "absolute", inset: 0, fontFamily: "inherit", "@media (pointer:coarse)": { "& .maplibregl-ctrl-group button": { width: 44, height: 44 } } }} />
+    <Box ref={container} style={{ position: "absolute", inset: 0 }} sx={{ fontFamily: "inherit", "@media (pointer:coarse)": { "& .maplibregl-ctrl-group button": { width: 44, height: 44 } } }} />
     {markerError && <Alert severity="error" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenbilder konnten nicht geladen werden. {markerError}</Alert>}
   </>;
 }
