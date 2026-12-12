@@ -58,6 +58,16 @@ deshalb gemeinsam zu bewerten.
 
 ## Start
 
+Die Engine setzt bei jeder neuen Hikari-Datenbankverbindung `SET jit = off`.
+Die Retention-Projektion der Story-Abfragen kann sonst mehrere Sekunden allein
+mit PostgreSQL-JIT-Kompilierung verbringen, auch bei kleinen Ergebnisseiten.
+Dies gilt nur fuer Anwendungsverbindungen, einschliesslich Hintergrundjobs,
+nicht fuer den gesamten PostgreSQL-Server. Eine Konfigurationsaenderung greift
+erst mit neuen Verbindungen; beim Release die Engine neu starten und danach
+Story-Antwortzeiten sowie regulaere Pipeline-Laeufe kontrollieren.
+Rueckweg: `SPRING_DATASOURCE_HIKARI_CONNECTION_INIT_SQL=SET jit = on` und
+Engine-Neustart. Messung und Grenzen: [GEM-139](performance/GEM-139-loading-latency.md).
+
 ```powershell
 docker compose up -d
 cd engine

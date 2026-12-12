@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -78,14 +79,78 @@ class ThumbnailCacheTests {
     }
 
     @Test
-    void leavesNoFilesOrPermanentFailureEntryWhenGenerationFails() throws Exception {
+    void suppressesRepeatedDownloadFailuresUntilThirtySecondsHaveElapsed() throws Exception {
         when(downloader.download(first)).thenThrow(new IOException("unavailable"));
-        var cache = cache(10_000);
+        var now = new AtomicLong();
+        var cache = new ThumbnailCache(downloader, renderer, directory.toString(), 10_000, now::get);
         assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
         assertThat(cache.sources()).isEmpty();
+        try (var files = Files.list(directory)) { assertThat(files.count()).isZero(); }
         doReturn(new byte[] {9}).when(downloader).download(first);
         when(renderer.render(any())).thenReturn(new byte[] {1});
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        now.set(TimeUnit.SECONDS.toNanos(30) - 1);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        verify(downloader, times(1)).download(first);
+        now.incrementAndGet();
         assertThat(cache.get(first)).containsExactly(1);
+        verify(downloader, times(2)).download(first);
+    }
+
+    @Test
+    void suppressesRenderingFailuresWithoutBlockingOtherSources() throws Exception {
+        when(downloader.download(first)).thenReturn(new byte[] {1});
+        when(downloader.download(second)).thenReturn(new byte[] {2});
+        when(renderer.render(new byte[] {1})).thenThrow(new IOException("unsupported image"));
+        when(renderer.render(new byte[] {2})).thenReturn(new byte[] {3});
+        var cache = cache(10_000);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        assertThat(cache.get(second)).containsExactly(3);
+        verify(downloader, times(1)).download(first);
+        verify(renderer, times(1)).render(new byte[] {1});
+    }
+
+    @Test
+    void boundsFailureEntriesAndEvictsTheOldestFailure() throws Exception {
+        when(downloader.download(anyString())).thenThrow(new IOException("unavailable"));
+        var cache = new ThumbnailCache(downloader, renderer, directory.toString(), 10_000, () -> 0L);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        for (int index = 0; index < ThumbnailCache.MAX_FAILURE_ENTRIES; index++) {
+            String source = "https://images.example.com/" + index + ".jpg";
+            assertThatThrownBy(() -> cache.get(source)).isInstanceOf(IOException.class);
+        }
+        String latest = "https://images.example.com/" + (ThumbnailCache.MAX_FAILURE_ENTRIES - 1) + ".jpg";
+        assertThatThrownBy(() -> cache.get(latest)).isInstanceOf(IOException.class);
+        verify(downloader, times(1)).download(latest);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        verify(downloader, times(2)).download(first);
+    }
+
+    @Test
+    void doesNotCacheInterruptedGenerationAdmission() throws Exception {
+        when(downloader.download(first)).thenReturn(new byte[] {9});
+        when(renderer.render(any())).thenReturn(new byte[] {1});
+        var cache = cache(10_000);
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(cache.get(first)).containsExactly(1);
+        verify(downloader, times(1)).download(first);
+    }
+
+    @Test
+    void doesNotCacheLocalStorageFailures() throws Exception {
+        when(downloader.download(first)).thenReturn(new byte[] {9});
+        when(renderer.render(any())).thenReturn(new byte[200]);
+        var cache = cache(150);
+        assertThatThrownBy(() -> cache.get(first)).isInstanceOf(IOException.class);
+        when(renderer.render(any())).thenReturn(new byte[] {1});
+        assertThat(cache.get(first)).containsExactly(1);
+        verify(downloader, times(2)).download(first);
     }
 
     private ThumbnailCache cache(long bytes) throws IOException {
