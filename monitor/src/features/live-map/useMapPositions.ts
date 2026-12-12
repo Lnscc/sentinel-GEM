@@ -4,7 +4,7 @@ import type { StoryMapPosition } from "./mapTypes";
 
 const EMPTY_POSITIONS: StoryMapPosition[] = [];
 
-export default function useMapPositions(filters: StoryFilterValues, refreshKey: number) {
+export default function useMapPositions(filters: StoryFilterValues, refreshKey: number, enabled = true) {
   const query = filters.query.trim();
   const country = filters.country.trim();
   const scope = JSON.stringify([filters.hours, query, country]);
@@ -21,6 +21,7 @@ export default function useMapPositions(filters: StoryFilterValues, refreshKey: 
   useEffect(() => {
     setFailure(undefined);
     setIsLoading(true);
+    if (!enabled) return;
     if (debouncedQuery !== query) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ hours: filters.hours });
@@ -37,7 +38,7 @@ export default function useMapPositions(filters: StoryFilterValues, refreshKey: 
       })
       .finally(() => { if (!controller.signal.aborted) setIsLoading(false); });
     return () => controller.abort();
-  }, [country, debouncedQuery, filters.hours, query, refreshKey, scope]);
+  }, [country, debouncedQuery, enabled, filters.hours, query, refreshKey, scope]);
 
   return {
     positions: snapshot?.scope === scope ? snapshot.positions : EMPTY_POSITIONS,

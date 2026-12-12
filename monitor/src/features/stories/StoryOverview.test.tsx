@@ -1,8 +1,12 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StoryOverview from "./StoryOverview";
 
-vi.mock("../live-map/LiveMap", () => ({ default: () => <div>Weltkarte</div> }));
+const mapControl = vi.hoisted(() => ({ pending: false, promise: new Promise(() => {}) }));
+vi.mock("../live-map/LiveMap", () => ({ default: () => {
+  if (mapControl.pending) throw mapControl.promise;
+  return <div>Weltkarte</div>;
+} }));
 vi.mock("./StoryDetails", () => ({ default: ({ id }: { id: string }) => <article>{id}</article> }));
 vi.mock("./useLagebildUrlSync", () => ({ default: () => undefined }));
 vi.mock("./useStories", () => ({
@@ -20,6 +24,7 @@ describe("StoryOverview", () => {
   beforeEach(() => window.history.replaceState(null, "", "/?story=ukraine-story"));
   afterEach(() => {
     cleanup();
+    mapControl.pending = false;
     window.history.replaceState(null, "", "/");
   });
 
@@ -31,5 +36,16 @@ describe("StoryOverview", () => {
     expect(sidebar).toHaveStyle({ minWidth: 0, overflow: "hidden" });
     expect(detailScroller).toHaveStyle({ minWidth: 0 });
     expect(detailScroller).toHaveTextContent("ukraine-story");
+  });
+
+  it("hält die Ereignisliste bedienbar, während die Karte noch geladen wird", async () => {
+    window.history.replaceState(null, "", "/");
+    mapControl.pending = true;
+    render(<StoryOverview />);
+
+    expect(await screen.findByText("Karte wird vorbereitet …")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Priorisierte Ereignisse" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
+    expect(screen.getByRole("combobox", { name: "Zeitraum" })).toBeEnabled();
   });
 });

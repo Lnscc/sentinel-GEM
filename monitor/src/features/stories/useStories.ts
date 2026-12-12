@@ -18,12 +18,15 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
   const [isLoading, setIsLoading] = useState(false);
   const [lastLoadedAt, setLastLoadedAt] = useState<Date>();
   const [countries, setCountries] = useState<CountryOption[]>([]);
+  const [countriesRequested, setCountriesRequested] = useState(Boolean(filters.country));
+  const needsCountries = countriesRequested || Boolean(filters.country);
   const [refreshKey, setRefreshKey] = useState(0);
   const pageScope = useRef<string | undefined>(undefined);
   const pageCache = useRef<{ scope: string; page: StoryPage } | undefined>(undefined);
 
   const [countriesError, setCountriesError] = useState<string>();
   useEffect(() => {
+    if (!needsCountries) return;
     const controller = new AbortController();
     setCountriesError(undefined);
     fetch("/api/stories/countries", { signal: controller.signal })
@@ -38,7 +41,7 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
         if (!controller.signal.aborted) setCountriesError("Die Länder konnten nicht geladen werden.");
       });
     return () => controller.abort();
-  }, [refreshKey]);
+  }, [needsCountries, refreshKey]);
 
   useEffect(() => {
     const interval = window.setInterval(() => setRefreshKey((key) => key + 1), REFRESH_INTERVAL_MS);
@@ -93,5 +96,5 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
     return () => controller.abort();
   }, [bounds, debouncedQuery, filters.hours, filters.country, queryValue, refreshKey]);
 
-  return { page, countries, countriesError, error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
+  return { page, countries, countriesError, loadCountries: () => setCountriesRequested(true), error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
 }
