@@ -6,6 +6,20 @@ From the repository root, with Docker running and a JDK (21 or newer):
 python scripts/gem139-latency/run.py --java-home 'C:/Program Files/Java/jdk-22'
 ```
 
+For the further optimizations, compare with deployed `main` SQL instead of the
+original pre-pagination implementation:
+
+```powershell
+python scripts/gem139-latency/run.py --baseline 310b871 --repeats 1 --java-home 'C:/Program Files/Java/jdk-22' --output target/gem139-certified-benchmark.json
+```
+
+The runner preserves a baseline's selection-before-hydration path when present.
+It also applies actual V48.2 certificate/invalidation DDL to the disposable
+fixture; baseline queries ignore those auxiliary tables. The `indexed` and
+`churned` stages include the V48.1 indexes already deployed on production.
+Certificate initialization time is reported separately. Membership writes in the
+churn stage invalidate certificates even when the written assignment is unchanged.
+
 Without `--java-home`, the script uses `JAVA_HOME`, then `java`/`javac` on PATH.
 On Windows, use an explicit JDK if the Oracle `javapath` launcher hangs.
 

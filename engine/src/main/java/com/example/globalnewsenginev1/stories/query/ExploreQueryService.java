@@ -61,6 +61,7 @@ public class ExploreQueryService {
     private final JdbcTemplate jdbc;
     private final String visibleVersion;
     private final Clock clock;
+    private final String storyFrom;
 
     @Autowired
     public ExploreQueryService(JdbcTemplate jdbc, @Value("${stories.visible-version}") String visibleVersion) {
@@ -71,6 +72,7 @@ public class ExploreQueryService {
         this.jdbc = jdbc;
         this.visibleVersion = visibleVersion;
         this.clock = clock;
+        this.storyFrom = StoryQueryService.isPostgres(jdbc) ? StoryQueryService.VISIBLE_STORY : RetainedStorySql.LEGACY_FROM;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -80,9 +82,9 @@ public class ExploreQueryService {
         List<Object> parameters = new ArrayList<>(List.of(Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion));
         var criteria = new StorySearchCriteria(range.from(), range.to(), text("q", query), text("domain", domain),
                 text("country", country), null, null);
-        String from = StoryQueryService.VISIBLE_STORY + StoryQueryService.filterClause(criteria, parameters, true);
+        String from = storyFrom + StoryQueryService.filterClause(criteria, parameters, true);
         Bounds available = jdbc.queryForObject(
-                "SELECT MIN(story.effective_from), MAX(story.effective_to) " + StoryQueryService.VISIBLE_STORY,
+                "SELECT MIN(story.effective_from), MAX(story.effective_to) " + storyFrom,
                 (rs, row) -> bounds(rs), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion);
         return page(page, from, parameters, """
                 SELECT story.public_id, story.representative_title, story.representative_domain,
@@ -150,7 +152,7 @@ public class ExploreQueryService {
 
     public List<StoryCountry> countries(String view) {
         return switch (view) {
-            case "stories" -> jdbc.query(StoryQueryService.STORY_COUNTRIES,
+            case "stories" -> jdbc.query(StoryQueryService.countriesSql(storyFrom),
                     (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion);
             case "articles" -> jdbc.query(ARTICLE_COUNTRIES, (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)));
             default -> throw new IllegalArgumentException("view must be stories or articles");

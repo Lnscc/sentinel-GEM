@@ -77,15 +77,32 @@ public class ThumbnailCache {
     }
 
     public byte[] get(String sourceUrl) throws IOException {
+        return get(sourceUrl, false);
+    }
+
+    /** Best-effort background work never queues ahead of a browser request. */
+    public boolean prepare(String sourceUrl) throws IOException {
+        return get(sourceUrl, true) != null;
+    }
+
+    private byte[] get(String sourceUrl, boolean background) throws IOException {
         ImageDownloader.checkedUri(sourceUrl);
         var cached = read(sourceUrl);
         if (cached != null) return cached;
         rejectRecentFailure(sourceUrl);
+        if (background && (generation.hasQueuedThreads() || !generation.tryAcquire())) return null;
         var result = new CompletableFuture<byte[]>();
-        if (!admission.tryAcquire()) throw new IOException("Thumbnail queue full");
+        if (!admission.tryAcquire()) {
+            if (background) generation.release();
+            throw new IOException("Thumbnail queue full");
+        }
         var existing = pending.putIfAbsent(sourceUrl, result);
         if (existing != null) {
             admission.release();
+            if (background) {
+                generation.release();
+                return null;
+            }
             try {
                 return existing.get();
             } catch (InterruptedException ex) {
@@ -95,10 +112,10 @@ public class ThumbnailCache {
                 throw new IOException("Thumbnail unavailable", ex.getCause());
             }
         }
-        boolean acquired = false;
+        boolean acquired = background;
         try {
             try {
-                acquired = generation.tryAcquire(10, TimeUnit.SECONDS);
+                if (!acquired) acquired = generation.tryAcquire(10, TimeUnit.SECONDS);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 throw new IOException("Thumbnail generation interrupted", ex);

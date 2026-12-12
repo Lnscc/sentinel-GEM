@@ -1,6 +1,7 @@
 """Isolated synthetic comparison of deployed GEM-139 SQL and the working tree."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -50,18 +51,24 @@ def fragments(source, fields, directory, java_home):
 def queries(old_source, old, current):
     article = re.search(r'String STORY_ARTICLE_COLUMNS = """(.*?)""";', old_source, re.S)[1]
     parts = re.search(r'String STORY_SELECT = """(.*?)""" \+ STORY_ARTICLE_COLUMNS \+ """(.*?)""" \+ VISIBLE_STORY;', old_source, re.S)
+    if parts is None:
+        parts = re.search(r'String STORY_COLUMNS = """(.*?)""" \+ STORY_ARTICLE_COLUMNS \+ """(.*?)""";', old_source, re.S)
     columns = parts[1] + article + parts[2].replace(", COUNT(*) OVER() AS filtered_total", "")
 
     def bind(sql):
         return sql.replace("?", "TIMESTAMPTZ '2026-12-05 13:15Z'", 1).replace(
             "?", "'story-mvp-title-embedding-24h-v1.1.0'", 1)
 
-    old_from, old_map = bind(old["FROM"]), bind(old["MAP_FROM"])
+    old_from = bind(old["FROM"])
+    old_map = bind(old.get("SELECTION_FROM", old["MAP_FROM"]))
     detail, selection = bind(current["FROM"]), bind(current["SELECTION_FROM"])
     filters = " AND story.effective_to>=TIMESTAMPTZ '2026-12-11 13:15Z' AND story.effective_from<TIMESTAMPTZ '2026-12-12 13:15Z'"
     order = " ORDER BY story.independent_report_count DESC,story.effective_to DESC,story.public_id ASC"
-    original = columns + ",COUNT(*) OVER() AS filtered_total " + old_from + filters + order + " LIMIT 100 OFFSET 0"
-    prepared = "WITH selected_page AS (SELECT story.public_id,COUNT(*) OVER() AS filtered_total " + selection + filters + order + " LIMIT 100 OFFSET 0) " + columns + ", (SELECT selected_page.filtered_total FROM selected_page WHERE selected_page.public_id=story.public_id) AS filtered_total " + detail + " AND story.public_id IN (SELECT public_id FROM selected_page) " + order
+    def paged(detail_from, selection_from):
+        return "WITH selected_page AS (SELECT story.public_id,COUNT(*) OVER() AS filtered_total " + selection_from + filters + order + " LIMIT 100 OFFSET 0) " + columns + ", (SELECT selected_page.filtered_total FROM selected_page WHERE selected_page.public_id=story.public_id) AS filtered_total " + detail_from + " AND story.public_id IN (SELECT public_id FROM selected_page) " + order
+    original = (paged(old_from, bind(old["SELECTION_FROM"])) if "SELECTION_FROM" in old else
+                columns + ",COUNT(*) OVER() AS filtered_total " + old_from + filters + order + " LIMIT 100 OFFSET 0")
+    prepared = paged(bind(current.get("PAGE_FROM", current["FROM"])), selection)
     prefix = "SELECT story.public_id,primary_location.latitude,primary_location.longitude "
     map_filter = filters + " AND primary_location.latitude BETWEEN -90 AND 90 AND primary_location.longitude BETWEEN -180 AND 180 ORDER BY story.public_id"
     return {"list-original": original, "list-prepared": prepared,
@@ -82,12 +89,16 @@ def main():
         parser.error("--repeats must be positive")
     migration_path = ROOT / "engine/src/main/resources/db/migration/V48_1__cover_story_api_reads.sql"
     migration = migration_path.read_text(encoding="utf-8")
+    certificates_path = ROOT / "engine/src/main/resources/db/migration/V48_2__certify_current_story_reads.sql"
+    certificates = certificates_path.read_text(encoding="utf-8")
     name = "gem139-latency-" + uuid.uuid4().hex[:8]
     results = {"baseline": args.baseline, "fixture": {"stories": 60000, "articles": 160000,
                "memberships": 133000, "timestamp": "2026-12-12T13:15:00Z"},
                "resources": {"cpus": args.cpus, "memory": args.memory,
                              "shared_buffers": "128MB", "work_mem": "4MB", "parallel_workers": 0},
                "migration": migration_path.name, "stages": {}}
+    results["query_source_sha256"] = hashlib.sha256((ROOT / QUERY / "RetainedStorySql.java").read_bytes()).hexdigest()
+    results["certificate_migration_sha256"] = hashlib.sha256(certificates_path.read_bytes()).hexdigest()
 
     def save():
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -101,10 +112,12 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="gem139-java-") as temporary:
         temporary = Path(temporary)
-        old = fragments(baseline(args.baseline, QUERY + "RetainedStorySql.java"),
-                        ["FROM", "MAP_FROM"], temporary / "baseline", args.java_home)
-        current = fragments((ROOT / QUERY / "RetainedStorySql.java").read_text(),
-                            ["FROM", "MAP_FROM", "SELECTION_FROM"], temporary / "current", args.java_home)
+        old_sql = baseline(args.baseline, QUERY + "RetainedStorySql.java")
+        old_fields = ["FROM", "MAP_FROM"] + (["SELECTION_FROM"] if "SELECTION_FROM" in old_sql else [])
+        old = fragments(old_sql, old_fields, temporary / "baseline", args.java_home)
+        current_source = (ROOT / QUERY / "RetainedStorySql.java").read_text()
+        current_fields = ["FROM", "MAP_FROM", "SELECTION_FROM"] + (["PAGE_FROM"] if "PAGE_FROM" in current_source else [])
+        current = fragments(current_source, current_fields, temporary / "current", args.java_home)
         comparisons = queries(baseline(args.baseline, QUERY + "StoryQueryService.java"), old, current)
         fixture_source = baseline(args.baseline, "engine/src/test/java/com/example/globalnewsenginev1/stories/query/StoryQueryServicePostgresIT.java")
         tables = re.findall(r'jdbc.execute\("""\s*(CREATE TABLE.*?)"""\);', fixture_source, re.S)
@@ -115,13 +128,18 @@ def main():
                      "-e", "POSTGRES_DB=gne", "pgvector/pgvector:pg17", "-c", "shared_buffers=128MB",
                      "-c", "work_mem=4MB", "-c", "max_parallel_workers_per_gather=0"])
             for attempt in range(60):
-                ready = subprocess.run(["docker", "exec", name, "pg_isready", "-U", "gne", "-d", "gne"], capture_output=True)
+                ready = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "gne", "-d", "gne"], capture_output=True)
                 if ready.returncode == 0:
                     break
                 if attempt == 59:
                     raise RuntimeError("Isolated PostgreSQL did not become ready")
                 time.sleep(0.5)
             sql(ddl + (HERE / "fixture.sql").read_text(), read=False)
+            started = time.perf_counter()
+            sql("CREATE TABLE story_projection_dirty_sources(source_key TEXT PRIMARY KEY,article_id BIGINT);"
+                + certificates + "; ANALYZE;", read=False)
+            results["certificate_migration"] = certificates_path.name
+            results["certificate_build_seconds"] = time.perf_counter() - started
             for stage in ["before", "indexed", "churned"]:
                 if stage == "indexed":
                     started = time.perf_counter()

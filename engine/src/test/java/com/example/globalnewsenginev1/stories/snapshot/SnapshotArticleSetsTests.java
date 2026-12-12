@@ -43,6 +43,25 @@ class SnapshotArticleSetsTests {
     }
 
     @Test
+    void canonicalIdsFreezeWithoutMemberReadsAndRollbackWithSnapshotTransaction() {
+        assertThatThrownBy(() -> sets.create(1, new long[]{9, 20})).isInstanceOf(IllegalStateException.class);
+        transaction.executeWithoutResult(status -> {
+            sets.create(1, new long[]{20, 9, 20, Long.MAX_VALUE});
+            assertThat(ids(1)).containsExactly(9, 20, Long.MAX_VALUE);
+            status.setRollbackOnly();
+        });
+        assertThat(sets.isComplete(1)).isFalse();
+        transaction.executeWithoutResult(status -> sets.create(1, new long[]{20, 9, 20, Long.MAX_VALUE}));
+        assertThat(ids(1)).containsExactly(9, 20, Long.MAX_VALUE);
+        transaction.executeWithoutResult(status -> sets.create(1, new long[]{99}));
+        assertThat(ids(1)).containsExactly(9, 20, Long.MAX_VALUE);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_article_set_chunks", Integer.class)).isZero();
+        transaction.executeWithoutResult(status -> sets.create(2, new long[0]));
+        assertThat(sets.isComplete(2)).isTrue();
+        assertThat(ids(2)).isEmpty();
+    }
+
+    @Test
     void preparationCheckpointsRollsBackAndIncludesPendingMembersWithoutRewritingReadySet() {
         jdbc.update("INSERT INTO story_article_inputs VALUES (1, 20), (2, 1099511627776), (3, 20), (4, 9223372036854775807)");
         jdbc.update("INSERT INTO story_snapshot_members VALUES (1, 1, 8), (1, 2, NULL), (1, 3, 8), (1, 4, NULL)");

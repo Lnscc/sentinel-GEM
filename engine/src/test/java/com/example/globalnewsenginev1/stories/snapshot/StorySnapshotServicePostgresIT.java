@@ -241,6 +241,31 @@ class StorySnapshotServicePostgresIT {
     }
 
     @Test
+    void freezesExactArticleSetFromCanonicalInputsInSnapshotTransaction() {
+        insertReadyInput(VERSION_24, "a", vector(1, 0), effectiveAt, null);
+        insertReadyInput(VERSION_24, "b", vector(0, 1), effectiveAt, null);
+        var repository = new StorySnapshotRepository(jdbc);
+        var version = repository.findProcessingVersions(1).getFirst();
+        var inputs = repository.findSnapshotInputs(version.id(), watermark);
+        assertThat(inputs).allSatisfy(input -> assertThat(input.articleId()).isPositive());
+        String hash = StorySnapshotCanonicalizer.snapshotInputHash(version.key(), watermark, inputs);
+        var snapshot = new TransactionTemplate(new DataSourceTransactionManager(dataSource)).execute(status -> {
+            repository.lockVersion(version.id());
+            return repository.ensureSnapshot(version, watermark,
+                    StorySnapshotCanonicalizer.snapshotKey(version.key(), watermark, hash),
+                    hash, inputs, clock.instant());
+        });
+        var prepared = new SnapshotArticleSets(jdbc);
+        assertThat(prepared.isComplete(snapshot.id())).isTrue();
+        long[] deltas = prepared.articleIdDeltas(snapshot.id());
+        long id = 0;
+        for (int index = 0; index < deltas.length; index++) deltas[index] = id += deltas[index];
+        assertThat(deltas).containsExactly(inputs.stream().mapToLong(StorySnapshotRepository.SnapshotInput::articleId)
+                .sorted().distinct().toArray());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM story_snapshot_article_set_chunks", Integer.class)).isZero();
+    }
+
+    @Test
     void loadsTheTitleFrozenWithTheSnapshot() {
         insertReadyInput(VERSION_24, "a", vector(1, 0), effectiveAt, null);
         StorySnapshotRepository repository = new StorySnapshotRepository(jdbc);

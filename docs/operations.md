@@ -56,7 +56,7 @@ weder reale VPS-IOPS noch die normale Pipeline- und Vordergrundlastpruefung in
 GEM-129. Groesse, Zusatzreserve und der vorbereitete physische Erstabbau sind
 deshalb gemeinsam zu bewerten.
 
-## API-Komprimierung
+## Auslieferung und Komprimierung
 
 Der Monitor-Proxy komprimiert JSON-Antworten unter `/api/` mit gzip, wenn der
 Client gzip akzeptiert. Die Mindestgroesse ist 1.024 Bytes bei bekannter
@@ -74,6 +74,68 @@ Compose-Monitor `baseUrl` auf `http://localhost:5173/api` setzen (Vite nutzt
 weiterhin den direkten Engine-Proxy).
 Die Aenderung wird mit dem Monitor-Image ausgeliefert; Rueckweg ist dessen
 vorherige Image-Version.
+
+Statische JavaScript-, CSS-, SVG- und HTML-Dateien werden ebenfalls ausgehandelt
+mit gzip ausgeliefert. Bilder bleiben unkomprimiert. Die gleiche lokale Pruefung
+deckt statische Dateien, `Via`, `identity` und `gzip;q=0` ab. Der Browser muss HTTP/2
+am aeusseren TLS-Proxy aushandeln; eine Aenderung nur im internen HTTP-Monitor
+aktiviert HTTP/2 auf der oeffentlichen Verbindung nicht.
+
+`python3 scripts/enable_nginx_http2.py /etc/nginx/sites-enabled/<site>` zeigt auf
+dem TLS-Host ausschliesslich den Diff fuer dessen bestehende TLS-Listen-Zeilen.
+`--apply` sichert die Datei ausserhalb der nginx-Include-Verzeichnisse, prueft
+Module sowie geladene Konfiguration und fuehrt `nginx -t` aus. Erst `--apply --reload`
+aktiviert die Aenderung. Zertifikat- und Proxy-Einstellungen bleiben erhalten;
+bei Validierungs-/Reloadfehler wird die Datei wiederhergestellt. Den wirklichen
+Site-Pfad vorher pruefen; ungewoehnliche mehrzeilige Listen-Direktiven werden
+bewusst abgelehnt. `python scripts/test_nginx_http2.py --docker` prueft den Helfer
+einschliesslich echter TLS-ALPN-Aushandlung von h2 gegen nginx 1.29.
+
+## Gueltige vorberechnete Story-Werte
+
+V48.2 fuehrt wegwerfbare Lesezertifikate pro Story ein. Nur Stories mit einem
+gueltigen aktuellen Vertreter und ausschliesslich aufbewahrten Mitgliedern nutzen
+die bereits gespeicherten Werte direkt. Die frueheste `first_seen_at`-Zeit aller
+aktuellen Mitglieder begrenzt diese Gueltigkeit bei jedem Abruf. Nicht gueltige
+Stories nutzen die exakte bisherige Berechnung; Trefferzahl, Filter, Sortierung,
+Pagination und sofortiger Ablauf bleiben erhalten. Dies ist kein zeitgesteuerter
+Antwortcache.
+
+Aenderungen an Mitgliedschaften und relevanten Artikelfeldern invalidieren das
+Zertifikat in derselben Transaktion. Eine gesperrte, auch ungueltig fortbestehende
+Zertifikatszeile koordiniert Erneuerung und konkurrierende Aenderungen. Die
+bestehende Quellenwarteschlange schuetzt zusaetzlich parallele Publikationen.
+Aktivierung einer Version verwirft deren bisherige Gueltigkeit. Die AFTER-Trigger
+nehmen auch bei Promotion zuerst die Quellenwarteschlange und danach
+Zertifikatslocks; ihre alphabetische Reihenfolge ist Teil dieses Sperrvertrags.
+Die Migration
+legt neue Hilfsdaten an; sie schreibt keine bestehenden Story-Zeilen pauschal um.
+
+Vor einem Release Migrationslaufzeit, Zusatzplatz und Publikations-/Importaufwand
+der neuen Trigger auf einer isolierten Datenkopie pruefen. Der Rueckweg zur
+vorherigen Engine kann die zusaetzlichen Hilfstabellen ungenutzt belassen; bereits
+angewendete Flyway-Dateien nicht nachtraeglich umschreiben. V48.2 ist vor der
+unabhaengigen, noch nicht ausgelieferten V49 eingeordnet und muss bei veraenderter
+Releasereihenfolge vor Anwendung erneut geprueft werden.
+Der [lokale Ladezeitnachweis](performance/GEM-139-followup-2026-12-12.md) trennt
+Buildgroessen, synthetische SQL-Vergleiche und die noch offene Produktionsabnahme.
+## Begrenzte Snapshot-Hintergrundarbeit
+
+Neue Snapshots speichern ihre exakte Artikelmenge aus den bereits kanonisch
+geladenen Artikel-IDs in derselben Transaktion. Das erneute Lesen aller gerade
+geschriebenen Mitgliedschaften entfaellt. Alte oder unvollstaendige Snapshots
+behalten die wiederaufnehmbare Vorbereitung ueber gespeicherte Seitenpositionen.
+
+`stories.snapshots.retention.max-run-time=PT2S` begrenzt einen Wartungslauf zwischen
+abgeschlossenen Batches. Ein einzelner Batch behaelt sein Transaktions-/SQL-Limit.
+`stories.snapshots.retention.batch-pause=PT0.025S` gibt zwischen Transaktionen ohne
+Verbindung oder Versionslock Ressourcen frei. Die Standardpause zwischen Polls
+ist `stories.snapshots.retention.poll-interval=PT10S`.
+`stories.snapshots.article-sets.backfill.max-pages-per-run=2` begrenzt die separate
+Legacy-Vorbereitung auf zwei Seiten je Poll; bestehende Checkpoints und Zeitlimits
+bleiben erhalten. Unter realer Verarbeitung sowohl API-p95 als auch dauerhaften
+Bereinigungsrueckstand beobachten; kurze lokale Abfragen allein belegen keine
+ausreichende Produktionskapazitaet.
 
 ## Start
 

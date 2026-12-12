@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const thumbnail = (id: string) => `/api/articles/${id === "near" ? 1 : id === "refill" ? 2 : 3}/thumbnail?v=${"a".repeat(64)}`;
 
-test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ page }) => {
+test("lädt Markerdetails vor und priorisiert Bilder im sichtbaren Kartenausschnitt", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
     json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dbeae3" } }] },
@@ -53,12 +53,14 @@ test("lädt Markerdetails und Bilder am Kartenrand beim Ziehen vor", async ({ pa
   await page.mouse.move(x - 57, y, { steps: 12 });
   await expect(nearMarker).toBeInViewport({ ratio: .5 });
   await expect.poll(() => nearMarker.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(82);
-  await expect.poll(() => loadedImages).toEqual(["/api/articles/1/thumbnail", "/api/articles/2/thumbnail"]);
+  await expect(refillMarker).toBeAttached();
+  expect(loadedImages).toEqual(["/api/articles/1/thumbnail"]);
   await expect(refillMarker).not.toBeInViewport({ ratio: .5 });
 
   await page.mouse.move(x - 145, y, { steps: 12 });
   await expect(refillMarker).toBeInViewport({ ratio: .5 });
   await expect.poll(() => refillMarker.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(82);
+  await expect.poll(() => loadedImages).toEqual(["/api/articles/1/thumbnail", "/api/articles/2/thumbnail"]);
   await page.mouse.up();
 
   expect(metadataRequests).toEqual(["near", "refill"]);

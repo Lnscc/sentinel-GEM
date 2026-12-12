@@ -2,6 +2,7 @@ package com.example.globalnewsenginev1.stories.query;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.example.globalnewsenginev1.retention.RetentionWindow;
@@ -90,6 +91,11 @@ public class StoryQueryService {
     private final JdbcTemplate jdbcTemplate;
     private final String visibleVersion;
     private final RetentionWindow retention;
+    private final String storyFrom;
+    private final String mapFrom;
+    private final String storySelect;
+    private final String countriesSql;
+    private final String pageFrom;
 
     public StoryQueryService(JdbcTemplate jdbcTemplate, String visibleVersion) {
         this(jdbcTemplate, visibleVersion, new RetentionWindow());
@@ -101,6 +107,23 @@ public class StoryQueryService {
         this.retention = retention;
         this.jdbcTemplate = jdbcTemplate;
         this.visibleVersion = visibleVersion;
+        boolean postgres = isPostgres(jdbcTemplate);
+        this.storyFrom = postgres ? VISIBLE_STORY : RetainedStorySql.LEGACY_FROM;
+        this.mapFrom = postgres ? RetainedStorySql.MAP_FROM : RetainedStorySql.LEGACY_MAP_FROM;
+        this.storySelect = STORY_COLUMNS + ", COUNT(*) OVER() AS filtered_total " + storyFrom;
+        this.countriesSql = countriesSql(storyFrom);
+        this.pageFrom = postgres ? RetainedStorySql.PAGE_FROM : storyFrom;
+    }
+
+    static boolean isPostgres(JdbcTemplate jdbc) {
+        return jdbc.getDataSource() != null && Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection ->
+                "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())));
+    }
+
+    static String countriesSql(String from) {
+        return "SELECT DISTINCT primary_location.country_code " + from
+                + " AND primary_location.country_code IS NOT NULL AND TRIM(primary_location.country_code) <> ''"
+                + " ORDER BY primary_location.country_code";
     }
 
     public StoryPage stories(int offset, int limit, String sort, String direction) {
@@ -108,7 +131,7 @@ public class StoryQueryService {
     }
 
     public List<StoryCountry> countries() {
-        return jdbcTemplate.query(STORY_COUNTRIES,
+        return jdbcTemplate.query(countriesSql,
                 (rs, row) -> new StoryCountry(rs.getString(1), CountryNames.name(rs.getString(1))), Timestamp.from(retention.cutoff()), visibleVersion);
     }
 
@@ -120,7 +143,7 @@ public class StoryQueryService {
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
         return jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
-                        + selectionFrom(criteria, RetainedStorySql.MAP_FROM) + filters + """
+                        + mapFrom + filters + """
                          AND primary_location.latitude BETWEEN -90 AND 90
                          AND primary_location.longitude BETWEEN -180 AND 180
                          ORDER BY story.public_id
@@ -140,7 +163,7 @@ public class StoryQueryService {
         parameters.addAll(uniqueIds);
         String placeholders = String.join(",", java.util.Collections.nCopies(uniqueIds.size(), "?"));
         return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url, story.representative_article_id "
-                + RetainedStorySql.MAP_FROM + " AND story.public_id IN (" + placeholders + ") ORDER BY story.public_id",
+                + mapFrom + " AND story.public_id IN (" + placeholders + ") ORDER BY story.public_id",
                 (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class),
                         rs.getString("representative_title"),
                         com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(
@@ -172,17 +195,17 @@ public class StoryQueryService {
         pageParameters.add(limit);
         pageParameters.add(offset);
         boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
-        String selectionFrom = selectionFrom(criteria, VISIBLE_STORY);
+        String selectionFrom = storyFrom;
         String sql;
         if (selectBeforeHydration) {
             sql = "WITH selected_page AS (SELECT story.public_id, COUNT(*) OVER() AS filtered_total "
                     + selectionFrom + filters + order + "\nLIMIT ? OFFSET ?) "
                     + STORY_COLUMNS + ", (SELECT selected_page.filtered_total FROM selected_page"
                     + " WHERE selected_page.public_id = story.public_id) AS filtered_total "
-                    + VISIBLE_STORY + " AND story.public_id IN (SELECT public_id FROM selected_page) " + order;
+                    + pageFrom + " AND story.public_id IN (SELECT public_id FROM selected_page) " + order;
             pageParameters.addAll(List.of(filterParameters.get(0), visibleVersion));
         } else {
-            sql = STORY_SELECT + filters + order + "\nLIMIT ? OFFSET ?";
+            sql = storySelect + filters + order + "\nLIMIT ? OFFSET ?";
         }
         List<StoryRow> rows = jdbcTemplate.query(sql,
                 (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
@@ -193,11 +216,6 @@ public class StoryQueryService {
                         "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray())
                 : rows.getFirst().total();
         return new StoryPage(stories, offset, limit, total);
-    }
-
-    private static String selectionFrom(StorySearchCriteria criteria, String searchableFrom) {
-        return criteria.query() == null || criteria.query().isBlank()
-                ? RetainedStorySql.SELECTION_FROM : searchableFrom;
     }
 
     private List<StorySummary> withLocations(List<StorySummary> stories) {
@@ -320,7 +338,7 @@ public class StoryQueryService {
     }
 
     public Optional<StoryDetail> story(UUID id) {
-        List<StorySummary> stories = jdbcTemplate.query(STORY_SELECT + """
+        List<StorySummary> stories = jdbcTemplate.query(storySelect + """
                   AND story.public_id = ?
                 """, (resultSet, rowNum) -> summary(resultSet), Timestamp.from(retention.cutoff()), visibleVersion, id);
         if (stories.isEmpty()) {

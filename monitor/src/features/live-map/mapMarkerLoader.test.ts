@@ -63,4 +63,24 @@ describe("sichtbare Kartenmetadaten", () => {
     release([marker("a")]);
     expect((await result).has("a")).toBe(false);
   });
+
+  it("bricht vollständig überholte Ausschnittsanfragen ab und veröffentlicht fertige Batches einzeln", async () => {
+    const pending: { signal: AbortSignal; release: (response: Response) => void }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => new Promise((release) => {
+      pending.push({ signal: init!.signal as AbortSignal, release });
+    }));
+    const loader = createMapMarkerLoader();
+    const progress = vi.fn();
+    const obsolete = loader.load(["old"], progress);
+    loader.retain(["new"]);
+    expect(pending[0].signal.aborted).toBe(true);
+    const current = loader.load(["new"], progress);
+    pending[1].release(await response([marker("new")]));
+    await current;
+    expect(progress).toHaveBeenCalledOnce();
+    pending[0].release(await response([marker("old")]));
+    await obsolete;
+    expect(loader.cache.has("old")).toBe(false);
+    expect(loader.cache.get("new")).toEqual(marker("new"));
+  });
 });

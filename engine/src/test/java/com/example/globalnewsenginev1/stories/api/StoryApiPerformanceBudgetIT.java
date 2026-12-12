@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.core.io.ClassPathResource;
+import java.nio.charset.StandardCharsets;
 
 import javax.sql.DataSource;
 import java.lang.reflect.InvocationTargetException;
@@ -40,7 +42,7 @@ class StoryApiPerformanceBudgetIT {
     private static String schema;
 
     @BeforeAll
-    static void setUp() {
+    static void setUp() throws Exception {
         adminDataSource = postgres(null);
         Assumptions.assumeTrue(canConnect(adminDataSource),
                 "PostgreSQL is not available for story API performance budgets");
@@ -49,6 +51,16 @@ class StoryApiPerformanceBudgetIT {
         JdbcTemplate seed = new JdbcTemplate(postgres(schema));
         createSchema(seed);
         seedData(seed);
+        seed.execute("""
+                UPDATE stories story SET representative_first_seen_at = article.first_seen_at,
+                  representative_canonical_url = article.canonical_url, representative_domain = article.domain
+                FROM articles article WHERE article.id = story.representative_article_id
+                """);
+        seed.execute("DROP TABLE story_read_certificates");
+        seed.execute("ALTER TABLE story_projection_dirty_sources DROP COLUMN read_invalidated");
+        seed.execute(new ClassPathResource("db/migration/V48_1__cover_story_api_reads.sql").getContentAsString(StandardCharsets.UTF_8));
+        seed.execute(new ClassPathResource("db/migration/V48_2__certify_current_story_reads.sql").getContentAsString(StandardCharsets.UTF_8));
+        seed.execute("ANALYZE story_read_certificates; ANALYZE story_projection_dirty_sources");
         StoryQueryService service = new StoryQueryService(new JdbcTemplate(timed(postgres(schema))), "budget-v1");
         api = standaloneSetup(new StoryController(service)).build();
     }
@@ -161,6 +173,8 @@ class StoryApiPerformanceBudgetIT {
     }
 
     private static void createSchema(JdbcTemplate jdbc) {
+        jdbc.execute("CREATE TABLE story_projection_dirty_sources(source_key TEXT PRIMARY KEY,article_id BIGINT,read_invalidated BOOLEAN DEFAULT false)");
+        jdbc.execute("CREATE TABLE story_read_certificates(story_id UUID PRIMARY KEY,retention_floor TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("CREATE TABLE story_clustering_versions (id BIGINT PRIMARY KEY, version_key VARCHAR(128), status VARCHAR(16))");
         jdbc.execute("CREATE TABLE articles (id BIGINT PRIMARY KEY, canonical_url TEXT, url_hash VARCHAR(64), domain TEXT, first_seen_at TIMESTAMPTZ)");
         jdbc.execute("CREATE TABLE gdelt_gkg (id BIGINT PRIMARY KEY, article_id BIGINT, source_timestamp TIMESTAMPTZ, page_title TEXT, page_precise_pub_timestamp TIMESTAMPTZ, main_image_url TEXT)");
@@ -172,6 +186,7 @@ class StoryApiPerformanceBudgetIT {
         jdbc.execute("CREATE TABLE story_locations (story_id UUID, rank INTEGER, name TEXT, country_code VARCHAR(16), region_code VARCHAR(32), latitude DOUBLE PRECISION, longitude DOUBLE PRECISION, source VARCHAR(64), confidence INTEGER, supporting_articles INTEGER, supporting_domains INTEGER)");
         jdbc.execute("CREATE INDEX idx_story_locations_primary_country_region ON story_locations (country_code, region_code, rank, story_id)");
         jdbc.execute("CREATE INDEX idx_story_locations_primary_region ON story_locations (region_code, rank, story_id)");
+        jdbc.execute("CREATE UNIQUE INDEX story_locations_primary ON story_locations (story_id, rank)");
         jdbc.execute("CREATE INDEX idx_stories_list_time ON stories (clustering_version_id, effective_to DESC, public_id)");
         jdbc.execute("CREATE INDEX idx_stories_list_member_count ON stories (clustering_version_id, member_count DESC, public_id)");
         jdbc.execute("CREATE INDEX idx_stories_list_priority ON stories (clustering_version_id, independent_report_count DESC, effective_to DESC, public_id)");
@@ -285,6 +300,7 @@ class StoryApiPerformanceBudgetIT {
         String url = System.getProperty("it.postgres.jdbc-url", "jdbc:postgresql://localhost:5432/gne");
         if (currentSchema != null) url += (url.contains("?") ? "&" : "?") + "currentSchema=" + currentSchema;
         postgres.setUrl(url);
+        postgres.setOptions("-c jit=off");
         postgres.setUser(System.getProperty("it.postgres.username", "gne"));
         postgres.setPassword(System.getProperty("it.postgres.password", "gne"));
         return postgres;

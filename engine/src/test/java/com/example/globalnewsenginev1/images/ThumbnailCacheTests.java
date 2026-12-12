@@ -23,6 +23,34 @@ class ThumbnailCacheTests {
     private final String second = "https://images.example.com/two.jpg";
 
     @Test
+    void backgroundPreparationYieldsToForegroundAndReusesCompletedEntry() throws Exception {
+        var started = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        when(downloader.download(anyString())).thenAnswer(invocation -> {
+            started.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Test timed out");
+            return new byte[] {9};
+        });
+        when(renderer.render(any())).thenReturn(new byte[] {1});
+        var cache = cache(10_000);
+        String third = "https://images.example.com/three.jpg";
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var one = threads.submit(() -> cache.get(first));
+            var two = threads.submit(() -> cache.get(second));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(cache.prepare(third)).isFalse();
+            verify(downloader, never()).download(third);
+            release.countDown();
+            one.get(5, TimeUnit.SECONDS);
+            two.get(5, TimeUnit.SECONDS);
+        }
+        assertThat(cache.prepare(first)).isTrue();
+        assertThat(cache.prepare(third)).isTrue();
+        assertThat(cache.get(third)).containsExactly(1);
+        verify(downloader, times(1)).download(third);
+    }
+
+    @Test
     void reusesOneDurableEntryPerSourceAndPrunesUnreferencedSources() throws Exception {
         var thumbnail = new byte[] {1, 2, 3};
         when(downloader.download(anyString())).thenReturn(new byte[] {9});
