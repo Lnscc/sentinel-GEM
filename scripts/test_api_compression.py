@@ -28,22 +28,29 @@ def main():
     config += "}\n"
     name = "gem139-compression-" + uuid.uuid4().hex[:8]
     with tempfile.TemporaryDirectory(prefix="gem139-compression-") as temporary:
+        Path(temporary).chmod(0o755)  # nginx workers must traverse the bind-mounted fixture on Linux.
         config_path = Path(temporary) / "default.conf"
         config_path.write_text(config, encoding="utf-8")
         (Path(temporary) / "stories.json").write_bytes(body)
+        static_body = b"const headline = 'Representative news story';\n" * 2000
+        for filename in ["app.js", "app.css", "map.svg"]:
+            (Path(temporary) / filename).write_bytes(static_body)
+        (Path(temporary) / "image.jpg").write_bytes(b"not-compressible-jpeg-fixture" * 100)
         try:
             docker("run", "--rm", "-d", "--name", name, "-p", "127.0.0.1::80",
                    "-v", f"{config_path.as_posix()}:/etc/nginx/conf.d/default.conf:ro",
                    "-v", f"{Path(temporary).as_posix()}:/fixtures:ro",
+                   "-v", f"{Path(temporary).as_posix()}:/usr/share/nginx/html:ro",
                    "nginx:1.29-alpine")
             address = docker("port", name, "80/tcp").splitlines()[0]
             base_url = "http://" + address + "/api/"
 
-            def request(path, encoding, via=False):
+            def request(path, encoding, via=False, static=False):
                 headers = {"Accept-Encoding": encoding}
                 if via:
                     headers["Via"] = "1.1 test-proxy"
-                request = urllib.request.Request(base_url + path, headers=headers)
+                url = "http://" + address + "/" + path if static else base_url + path
+                request = urllib.request.Request(url, headers=headers)
                 try:
                     response = urllib.request.urlopen(request, timeout=5)
                 except urllib.error.HTTPError as error:
@@ -80,9 +87,23 @@ def main():
                     status, headers, raw, decoded = request(path, encoding)
                     assert status == expected_status and decoded == expected_body
                     assert json.loads(decoded) == json.loads(expected_body)
+            static_measurements = []
+            for path in ["app.js", "app.css", "map.svg"]:
+                for encoding in ["gzip", "identity", "gzip;q=0"]:
+                    status, headers, raw, decoded = request(path, encoding, via=True, static=True)
+                    assert status == 200 and decoded == static_body
+                    assert (headers.get("Content-Encoding") == "gzip") == (encoding == "gzip")
+                    assert "accept-encoding" in headers.get("Vary", "").lower()
+                    if encoding == "gzip":
+                        assert len(raw) < len(static_body) / 4
+                    static_measurements.append({"path": path, "encoding": encoding, "bytes": len(raw)})
+            status, headers, raw, decoded = request("image.jpg", "gzip", static=True)
+            assert status == 200 and headers.get("Content-Encoding") is None
             print(json.dumps({"result": "passed", "fixture_bytes": len(body),
                               "large_json_requests": measurements,
-                              "small_and_error_requests": 6}))
+                              "small_and_error_requests": 6,
+                              "static_requests": static_measurements,
+                              "image_uncompressed": True}))
         finally:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 

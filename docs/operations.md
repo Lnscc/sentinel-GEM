@@ -56,7 +56,7 @@ weder reale VPS-IOPS noch die normale Pipeline- und Vordergrundlastpruefung in
 GEM-129. Groesse, Zusatzreserve und der vorbereitete physische Erstabbau sind
 deshalb gemeinsam zu bewerten.
 
-## API-Komprimierung
+## Auslieferung und Komprimierung
 
 Der Monitor-Proxy komprimiert JSON-Antworten unter `/api/` mit gzip, wenn der
 Client gzip akzeptiert. Die Mindestgroesse ist 1.024 Bytes bei bekannter
@@ -74,6 +74,22 @@ Compose-Monitor `baseUrl` auf `http://localhost:5173/api` setzen (Vite nutzt
 weiterhin den direkten Engine-Proxy).
 Die Aenderung wird mit dem Monitor-Image ausgeliefert; Rueckweg ist dessen
 vorherige Image-Version.
+
+Statische JavaScript-, CSS-, SVG- und HTML-Dateien werden ebenfalls ausgehandelt
+mit gzip ausgeliefert. Bilder bleiben unkomprimiert. Die gleiche lokale Pruefung
+deckt statische Dateien, `Via`, `identity` und `gzip;q=0` ab. Der Browser muss HTTP/2
+am aeusseren TLS-Proxy aushandeln; eine Aenderung nur im internen HTTP-Monitor
+aktiviert HTTP/2 auf der oeffentlichen Verbindung nicht.
+
+`python3 scripts/enable_nginx_http2.py /etc/nginx/sites-enabled/<site>` zeigt auf
+dem TLS-Host ausschliesslich den Diff fuer dessen bestehende TLS-Listen-Zeilen.
+`--apply` sichert die Datei ausserhalb der nginx-Include-Verzeichnisse, prueft
+Module sowie geladene Konfiguration und fuehrt `nginx -t` aus. Erst `--apply --reload`
+aktiviert die Aenderung. Zertifikat- und Proxy-Einstellungen bleiben erhalten;
+bei Validierungs-/Reloadfehler wird die Datei wiederhergestellt. Den wirklichen
+Site-Pfad vorher pruefen; ungewoehnliche mehrzeilige Listen-Direktiven werden
+bewusst abgelehnt. `python scripts/test_nginx_http2.py --docker` prueft den Helfer
+einschliesslich echter TLS-ALPN-Aushandlung von h2 gegen nginx 1.29.
 
 ## Start
 
