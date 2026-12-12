@@ -194,7 +194,7 @@
           "name": "Alle kompakten Kartenpositionen",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [{ "key": "Accept-Encoding", "value": "gzip" }],
             "url": {
               "raw": "{{baseUrl}}/stories/map-positions?hours=168",
               "host": [
@@ -293,7 +293,7 @@
           "name": "Leere Kartenpositionsmenge",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [{ "key": "Accept-Encoding", "value": "identity" }],
             "url": {
               "raw": "{{baseUrl}}/stories/map-positions?hours=24&q=__gem131_missing_fixture__",
               "host": [
@@ -435,7 +435,7 @@
           "name": "Kartenpositionen lehnen ungueltige Filter ab",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [{ "key": "Accept-Encoding", "value": "gzip;q=0" }],
             "url": {
               "raw": "{{baseUrl}}/stories/map-positions?from=not-an-instant",
               "host": [
@@ -714,7 +714,7 @@
           "name": "Stories filtern und auflisten",
           "request": {
             "method": "GET",
-            "header": [],
+            "header": [{ "key": "Accept-Encoding", "value": "gzip" }],
             "url": {
               "raw": "{{baseUrl}}/stories?offset=0&limit={{pageLimit}}&sort=priority&direction=desc&hours=168&q={{storyQuery}}&bounds={{storyBounds}}",
               "host": ["{{baseUrl}}"],
@@ -1659,6 +1659,13 @@
           "  const to = Date.parse(pm.response.headers.get('X-Data-Available-To'));",
           "  pm.expect(Number.isFinite(from) && Number.isFinite(to)).to.eql(true);",
           "  pm.expect(to - from).to.eql(168 * 3600000);",
+          "});",
+          "pm.test('Transfer encoding respects client negotiation', () => {",
+          "  const encoding = (pm.response.headers.get('Content-Encoding') || 'identity').toLowerCase();",
+          "  const requested = pm.request.headers.get('Accept-Encoding');",
+          "  pm.expect(encoding).to.be.oneOf(['identity', 'gzip']);",
+          "  if (requested === 'identity' || requested === 'gzip;q=0') pm.expect(encoding).to.eql('identity');",
+          "  if (encoding === 'gzip') pm.expect(pm.response.headers.get('Vary') || '').to.match(/(?:^|,)\\s*Accept-Encoding\\s*(?:,|$)/i);",
           "});"
         ]
       }
