@@ -1,6 +1,7 @@
 package com.example.globalnewsenginev1.images;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -27,29 +28,41 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 @Service
 public class ThumbnailCache {
     private static final String VERSION = "jpeg-cover-152x88-q80-v1";
     private static final int MAX_ENTRY_BYTES = 192 * 1024;
+    static final int MAX_FAILURE_ENTRIES = 1024;
+    private static final long FAILURE_TTL_NANOS = TimeUnit.SECONDS.toNanos(30);
     private final ImageDownloader downloader;
     private final ThumbnailRenderer renderer;
     private final Path directory;
     private final long maxBytes;
+    private final LongSupplier nanoTime;
+    private final LinkedHashMap<String, Long> failures = new LinkedHashMap<>();
     private final Semaphore generation = new Semaphore(2);
     private final Semaphore admission = new Semaphore(64);
     private final Map<String, CompletableFuture<byte[]>> pending = new ConcurrentHashMap<>();
     private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>(16, .75f, true);
     private long size;
 
+    @Autowired
     public ThumbnailCache(ImageDownloader downloader, ThumbnailRenderer renderer,
                           @Value("${images.thumbnails.directory:./data/thumbnails}") String directory,
                           @Value("${images.thumbnails.max-bytes:1000000000}") long maxBytes) throws IOException {
+        this(downloader, renderer, directory, maxBytes, System::nanoTime);
+    }
+
+    ThumbnailCache(ImageDownloader downloader, ThumbnailRenderer renderer, String directory,
+                   long maxBytes, LongSupplier nanoTime) throws IOException {
         if (maxBytes <= 0) throw new IllegalArgumentException("Thumbnail byte budget must be positive");
         this.downloader = downloader;
         this.renderer = renderer;
         this.directory = Path.of(directory).toAbsolutePath().normalize();
         this.maxBytes = maxBytes;
+        this.nanoTime = nanoTime;
         Files.createDirectories(this.directory);
         restore();
     }
@@ -67,6 +80,7 @@ public class ThumbnailCache {
         ImageDownloader.checkedUri(sourceUrl);
         var cached = read(sourceUrl);
         if (cached != null) return cached;
+        rejectRecentFailure(sourceUrl);
         var result = new CompletableFuture<byte[]>();
         if (!admission.tryAcquire()) throw new IOException("Thumbnail queue full");
         var existing = pending.putIfAbsent(sourceUrl, result);
@@ -92,7 +106,13 @@ public class ThumbnailCache {
             if (!acquired) throw new IOException("Thumbnail generation busy");
             cached = read(sourceUrl);
             if (cached == null) {
-                cached = renderer.render(downloader.download(sourceUrl));
+                rejectRecentFailure(sourceUrl);
+                try {
+                    cached = renderer.render(downloader.download(sourceUrl));
+                } catch (IOException | RuntimeException ex) {
+                    rememberFailure(sourceUrl);
+                    throw ex;
+                }
                 store(sourceUrl, cached);
             }
             result.complete(cached);
@@ -106,6 +126,21 @@ public class ThumbnailCache {
             pending.remove(sourceUrl, result);
             admission.release();
         }
+    }
+
+    private synchronized void rejectRecentFailure(String source) throws IOException {
+        var failedAt = failures.get(source);
+        if (failedAt == null) return;
+        if (nanoTime.getAsLong() - failedAt < FAILURE_TTL_NANOS) {
+            throw new IOException("Thumbnail source recently failed");
+        }
+        failures.remove(source);
+    }
+
+    private synchronized void rememberFailure(String source) {
+        failures.remove(source);
+        while (failures.size() >= MAX_FAILURE_ENTRIES) failures.remove(failures.keySet().iterator().next());
+        failures.put(source, nanoTime.getAsLong());
     }
 
     public synchronized Set<String> sources() {
