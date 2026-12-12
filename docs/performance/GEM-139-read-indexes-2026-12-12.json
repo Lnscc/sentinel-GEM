@@ -1,0 +1,206 @@
+{
+  "baseline": "4ab0206",
+  "fixture": {
+    "stories": 60000,
+    "articles": 160000,
+    "memberships": 133000,
+    "timestamp": "2026-12-12T13:15:00Z"
+  },
+  "resources": {
+    "cpus": "0.75",
+    "memory": "1g",
+    "shared_buffers": "128MB",
+    "work_mem": "4MB",
+    "parallel_workers": 0
+  },
+  "migration": "V48_1__cover_story_api_reads.sql",
+  "index_build_seconds": 0.2806298999998944,
+  "index_sizes": [
+    {
+      "indexrelname": "idx_story_memberships_current_story_article_cover",
+      "bytes": 6635520
+    },
+    {
+      "indexrelname": "idx_articles_id_retention_cover",
+      "bytes": 5070848
+    },
+    {
+      "indexrelname": "idx_stories_retained_priority_cover",
+      "bytes": 6299648
+    }
+  ],
+  "result": "passed",
+  "stages": {
+    "before": [
+      {
+        "query": "list-original",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 322.147,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          464.99,
+          280.821,
+          322.147
+        ]
+      },
+      {
+        "query": "list-prepared",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 329.876,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          329.876,
+          332.805,
+          199.505
+        ]
+      },
+      {
+        "query": "map-original",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 165.829,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          155.307,
+          185.392,
+          165.829
+        ]
+      },
+      {
+        "query": "map-prepared",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 99.081,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          136.664,
+          99.081,
+          70.659
+        ]
+      }
+    ],
+    "indexed": [
+      {
+        "query": "list-original",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 276.789,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          276.789,
+          226.832,
+          331.649
+        ]
+      },
+      {
+        "query": "list-prepared",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 134.868,
+        "heap_fetches_median": {
+          "idx_stories_retained_priority_cover": 0,
+          "idx_story_memberships_current_story_article_cover": 0,
+          "idx_articles_id_retention_cover": 0
+        },
+        "samples_ms": [
+          134.868,
+          117.454,
+          219.604
+        ]
+      },
+      {
+        "query": "map-original",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 150.63,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          150.63,
+          148.08,
+          180.017
+        ]
+      },
+      {
+        "query": "map-prepared",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 109.626,
+        "heap_fetches_median": {
+          "idx_stories_retained_priority_cover": 0,
+          "idx_story_memberships_current_story_article_cover": 0,
+          "idx_articles_id_retention_cover": 0
+        },
+        "samples_ms": [
+          92.813,
+          109.626,
+          110.775
+        ]
+      }
+    ],
+    "churned": [
+      {
+        "query": "list-original",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 250.251,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          242.776,
+          250.251,
+          316.07
+        ]
+      },
+      {
+        "query": "list-prepared",
+        "digest": "eb88124df2811d0f2720d22d0d8ca4ce",
+        "execution_ms": 141.818,
+        "heap_fetches_median": {
+          "idx_stories_retained_priority_cover": 0,
+          "idx_story_memberships_current_story_article_cover": 12744,
+          "idx_articles_id_retention_cover": 11843
+        },
+        "samples_ms": [
+          141.818,
+          143.063,
+          138.586
+        ]
+      },
+      {
+        "query": "map-original",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 219.8,
+        "heap_fetches_median": {},
+        "samples_ms": [
+          218.764,
+          219.8,
+          271.892
+        ]
+      },
+      {
+        "query": "map-prepared",
+        "digest": "e4efa7a95109d30c70815bd1790080e1",
+        "execution_ms": 183.551,
+        "heap_fetches_median": {
+          "idx_stories_retained_priority_cover": 0,
+          "idx_story_memberships_current_story_article_cover": 12744,
+          "idx_articles_id_retention_cover": 11843
+        },
+        "samples_ms": [
+          159.005,
+          183.551,
+          280.724
+        ]
+      }
+    ]
+  },
+  "production_diagnosis": {
+    "utc": "2026-12-12T13:10:07Z",
+    "execution_ms": 2772.973,
+    "shared_io_read_ms": 1831.84,
+    "shared_read_blocks": 7304,
+    "postgres_cpu_limit_cores": 0.75,
+    "engine_cpu_limit_cores": 1.25,
+    "background_snapshot_blocks_read_in_approx_3s": 47441,
+    "limits": "Read-only single plan during normal background load; no covering indexes created in production."
+  },
+  "source_sha256": {
+    "engine/src/main/resources/db/migration/V48_1__cover_story_api_reads.sql": "d865c29d1336172ccfcbad07bf0b5469c18abb0b2a807efba29ad2ecc258cf1e",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "4b8b643a62eebb1b7a823e94c5ba68dc00a6b9edd33eac2d2eb97b70c081e224",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/StoryQueryService.java": "29e8bf6e6451376b1f680ab4130a68cedc3378c7ec5082cc4078ee6a3d7fb9a4",
+    "scripts/gem139-latency/run.py": "d0eb20032016ca9b874b67b13f8144e62daba1ad87d22bc9ee155e0bd9a93ce9",
+    "scripts/gem139-latency/fixture.sql": "88b028e46879e9ee54583bfbf8f4daef8e3db29b271516ab54d9647dd030cf84"
+  }
+}

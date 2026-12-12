@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-12",
+  "base_commit": "4ab0206",
+  "mode": "read-only repeatable-read same production snapshot; jit=off; SQL plus JSON digest serialization; four serial repetitions with alternating order; normal background load",
+  "samples": [
+    {
+      "label": "list-baseline",
+      "repeat": 0,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 4177.056
+    },
+    {
+      "label": "list-candidate",
+      "repeat": 0,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 835.921
+    },
+    {
+      "label": "map-baseline",
+      "repeat": 0,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 1613.789
+    },
+    {
+      "label": "map-candidate",
+      "repeat": 0,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 458.624
+    },
+    {
+      "label": "list-candidate",
+      "repeat": 1,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 835.379
+    },
+    {
+      "label": "list-baseline",
+      "repeat": 1,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 1157.431
+    },
+    {
+      "label": "map-candidate",
+      "repeat": 1,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 430.405
+    },
+    {
+      "label": "map-baseline",
+      "repeat": 1,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 716.034
+    },
+    {
+      "label": "list-baseline",
+      "repeat": 2,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 1082.968
+    },
+    {
+      "label": "list-candidate",
+      "repeat": 2,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 671.218
+    },
+    {
+      "label": "map-baseline",
+      "repeat": 2,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 1025.703
+    },
+    {
+      "label": "map-candidate",
+      "repeat": 2,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 1001.013
+    },
+    {
+      "label": "list-candidate",
+      "repeat": 3,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 1074.877
+    },
+    {
+      "label": "list-baseline",
+      "repeat": 3,
+      "digest": "db3b9bbdc9f1f9a0f99276f84932d690",
+      "rows": 100,
+      "milliseconds": 1593.246
+    },
+    {
+      "label": "map-candidate",
+      "repeat": 3,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 903.264
+    },
+    {
+      "label": "map-baseline",
+      "repeat": 3,
+      "digest": "8b07cc988082d6d432c251d3fd8435b4",
+      "rows": 9053,
+      "milliseconds": 1733.176
+    }
+  ],
+  "medians_ms": {
+    "list-baseline": 1375.3385,
+    "list-candidate": 835.6500000000001,
+    "map-baseline": 1319.746,
+    "map-candidate": 680.944
+  },
+  "source_sha256": {
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java": "4b8b643a62eebb1b7a823e94c5ba68dc00a6b9edd33eac2d2eb97b70c081e224",
+    "engine/src/main/java/com/example/globalnewsenginev1/stories/query/StoryQueryService.java": "29e8bf6e6451376b1f680ab4130a68cedc3378c7ec5082cc4078ee6a3d7fb9a4",
+    "monitor/nginx.conf.template": "2ff639045ceee0b384c6a40cf0000c847976bc21128e3a64314fdf1b09bd2483"
+  },
+  "list_reduction_percent": 39.2,
+  "map_reduction_percent": 48.4
+}

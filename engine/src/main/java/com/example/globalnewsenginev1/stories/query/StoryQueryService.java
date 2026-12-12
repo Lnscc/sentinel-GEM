@@ -54,11 +54,11 @@ public class StoryQueryService {
 
     static final String VISIBLE_STORY = RetainedStorySql.FROM;
 
-    static final String STORY_COUNTRIES = "SELECT DISTINCT primary_location.country_code " + RetainedStorySql.MAP_FROM
+    static final String STORY_COUNTRIES = "SELECT DISTINCT primary_location.country_code " + RetainedStorySql.SELECTION_FROM
             + " AND primary_location.country_code IS NOT NULL AND TRIM(primary_location.country_code) <> ''"
             + " ORDER BY primary_location.country_code";
 
-    private static final String STORY_SELECT = """
+    private static final String STORY_COLUMNS = """
             SELECT story.public_id, story.state, story.effective_from, story.effective_to,
                    primary_location.name AS location_name,
                    primary_location.country_code, primary_location.region_code,
@@ -66,8 +66,10 @@ public class StoryQueryService {
                    primary_location.source, primary_location.confidence,
                    primary_location.supporting_articles, primary_location.supporting_domains,
             """ + STORY_ARTICLE_COLUMNS + """
-            , story.member_count, story.source_count, COUNT(*) OVER() AS filtered_total
-            """ + VISIBLE_STORY;
+            , story.member_count, story.source_count
+            """;
+
+    private static final String STORY_SELECT = STORY_COLUMNS + ", COUNT(*) OVER() AS filtered_total " + VISIBLE_STORY;
 
     private static final String MEMBER_SELECT = """
             SELECT
@@ -118,7 +120,7 @@ public class StoryQueryService {
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
         return jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
-                        + RetainedStorySql.MAP_FROM + filters + """
+                        + selectionFrom(criteria, RetainedStorySql.MAP_FROM) + filters + """
                          AND primary_location.latitude BETWEEN -90 AND 90
                          AND primary_location.longitude BETWEEN -180 AND 180
                          ORDER BY story.public_id
@@ -169,15 +171,33 @@ public class StoryQueryService {
         List<Object> pageParameters = new ArrayList<>(filterParameters);
         pageParameters.add(limit);
         pageParameters.add(offset);
-        List<StoryRow> rows = jdbcTemplate.query(STORY_SELECT + filters + order + "\nLIMIT ? OFFSET ?",
+        boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
+        String selectionFrom = selectionFrom(criteria, VISIBLE_STORY);
+        String sql;
+        if (selectBeforeHydration) {
+            sql = "WITH selected_page AS (SELECT story.public_id, COUNT(*) OVER() AS filtered_total "
+                    + selectionFrom + filters + order + "\nLIMIT ? OFFSET ?) "
+                    + STORY_COLUMNS + ", (SELECT selected_page.filtered_total FROM selected_page"
+                    + " WHERE selected_page.public_id = story.public_id) AS filtered_total "
+                    + VISIBLE_STORY + " AND story.public_id IN (SELECT public_id FROM selected_page) " + order;
+            pageParameters.addAll(List.of(filterParameters.get(0), visibleVersion));
+        } else {
+            sql = STORY_SELECT + filters + order + "\nLIMIT ? OFFSET ?";
+        }
+        List<StoryRow> rows = jdbcTemplate.query(sql,
                 (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
                 pageParameters.toArray());
         List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
         long total = rows.isEmpty()
                 ? jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) " + VISIBLE_STORY + filters, Long.class, filterParameters.toArray())
+                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray())
                 : rows.getFirst().total();
         return new StoryPage(stories, offset, limit, total);
+    }
+
+    private static String selectionFrom(StorySearchCriteria criteria, String searchableFrom) {
+        return criteria.query() == null || criteria.query().isBlank()
+                ? RetainedStorySql.SELECTION_FROM : searchableFrom;
     }
 
     private List<StorySummary> withLocations(List<StorySummary> stories) {
