@@ -5,6 +5,12 @@ server {
 
     location /api/ {
         proxy_pass ${ENGINE_URL}/;
+        gzip on;
+        gzip_types application/json;
+        gzip_min_length 1024;
+        gzip_comp_level 4;
+        gzip_proxied any;
+        gzip_vary on;
     }
 
     location / {

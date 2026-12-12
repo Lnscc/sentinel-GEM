@@ -328,6 +328,59 @@ class StoryQueryServicePostgresIT {
                 assertThat(article.storyId()).isEqualTo(active ? publicId : null));
     }
 
+    @Test
+    void selectsRetainedPagesBeforeHydrationWithoutLosingFallbackVisibilityOrTotals() {
+        jdbc.update("INSERT INTO story_clustering_versions VALUES (1, 'visible-version', 'ACTIVE')");
+        jdbc.execute("""
+                INSERT INTO articles
+                SELECT n, 'https://example.org/' || n, 'article-' || n, 'example.org',
+                       TIMESTAMPTZ '2026-09-01T10:00:00Z' FROM generate_series(1, 6) n;
+                INSERT INTO articles VALUES (7, 'https://old.org/7', 'expired', 'old.org', TIMESTAMPTZ '2026-08-25T10:00:00Z');
+                INSERT INTO stories(id, public_id, clustering_version_id, state, effective_from, effective_to,
+                                    representative_article_id, representative_title, member_count, independent_report_count)
+                SELECT ('00000000-0000-0000-0000-' || LPAD(n::text, 12, '0'))::uuid,
+                       ('00000000-0000-0001-0000-' || LPAD(n::text, 12, '0'))::uuid,
+                       1, 'ACTIVE', TIMESTAMPTZ '2026-09-01T10:00:00Z', TIMESTAMPTZ '2026-09-01T10:00:00Z',
+                       n, 'Cached ' || n, 1, 6-n FROM generate_series(1, 6) n;
+                INSERT INTO story_memberships(story_id, clustering_version_id, article_id, current_marker)
+                SELECT id, 1, representative_article_id, 1 FROM stories;
+                INSERT INTO story_memberships(story_id, clustering_version_id, article_id, current_marker)
+                SELECT id, 1, 7, 1 FROM stories WHERE representative_article_id = 1;
+                INSERT INTO story_locations(story_id, rank, name, country_code, latitude, longitude)
+                SELECT id, 1, 'Berlin', 'GM', 52, 13 FROM stories;
+                INSERT INTO gdelt_gkg(id, article_id, source_timestamp, page_title)
+                VALUES (3, 3, TIMESTAMPTZ '2026-09-01T10:00:00Z', 'Replacement headline');
+                """);
+        completeMembershipInputs();
+        jdbc.execute("""
+                UPDATE stories SET representative_article_id = 999 WHERE representative_article_id = 2;
+                UPDATE story_memberships SET article_id = 3, article_ref = 'article-3', article_input_fingerprint = 'article-3'
+                WHERE article_id = 2;
+                UPDATE story_memberships SET current_marker = NULL WHERE story_id = '00000000-0000-0000-0000-000000000003';
+                INSERT INTO story_memberships(story_id, clustering_version_id, article_id, current_marker, article_ref, article_input_fingerprint)
+                VALUES ('00000000-0000-0000-0000-000000000003', 1, 4, 1, 'article-4', 'article-4');
+                DELETE FROM story_memberships WHERE story_id = '00000000-0000-0000-0000-000000000004';
+                UPDATE story_memberships SET article_ref = 'invalid' WHERE article_id = 6;
+                UPDATE stories SET independent_report_count = 999 WHERE representative_article_id = 1;
+                """);
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+
+        StoryPage all = service.stories(0, 10, "priority", "desc");
+        assertThat(all.total()).isEqualTo(5);
+        assertThat(all.stories()).extracting(StorySummary::id).containsExactly(
+                new UUID(1, 2), new UUID(1, 3), new UUID(1, 1), new UUID(1, 5), new UUID(1, 6));
+        assertThat(service.stories(1, 2, "priority", "desc").stories()).extracting(StorySummary::id)
+                .containsExactly(new UUID(1, 3), new UUID(1, 1));
+        StoryPage beyondEnd = service.stories(20, 2, "priority", "desc");
+        assertThat(beyondEnd.total()).isEqualTo(5);
+        assertThat(beyondEnd.stories()).isEmpty();
+        assertThat(service.mapPositions(StorySearchCriteria.defaults())).extracting(StoryMapPosition::id)
+                .containsExactly(new UUID(1, 2), new UUID(1, 3), new UUID(1, 5), new UUID(1, 6));
+        assertThat(service.stories(0, 10, "priority", "desc", new StorySearchCriteria(
+                null, null, "replacement headline", null, null, null, null)).stories())
+                .extracting(StorySummary::id).containsExactly(new UUID(1, 2));
+    }
+
     private void completeMembershipInputs() {
         jdbc.execute("""
                 UPDATE story_memberships member
