@@ -18,6 +18,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 @Component
 @ConditionalOnProperty(name = "stories.snapshots.retention.enabled", havingValue = "true")
@@ -35,6 +37,13 @@ class StorySnapshotRetention {
     private final Duration lockTimeout;
     private final StorySnapshotRetentionPreparation preparation;
     private CleanupRunRecorder cleanupRuns;
+
+    @Value("${stories.snapshots.retention.max-run-time:PT2S}")
+    private Duration maxRunTime = Duration.ofSeconds(2);
+    @Value("${stories.snapshots.retention.batch-pause:PT0.025S}")
+    private Duration batchPause = Duration.ofMillis(25);
+    LongSupplier nanoTime = System::nanoTime;
+    private long nextVersion;
 
     @Autowired
     void setCleanupRuns(CleanupRunRecorder cleanupRuns) { this.cleanupRuns = cleanupRuns; }
@@ -71,16 +80,30 @@ class StorySnapshotRetention {
     @Scheduled(
             scheduler = "snapshotMaintenanceScheduler",
             initialDelayString = "${stories.snapshots.retention.initial-delay:PT2M}",
-            fixedDelayString = "${stories.snapshots.retention.poll-interval:PT1M}"
+            fixedDelayString = "${stories.snapshots.retention.poll-interval:PT10S}"
     )
     void compactSnapshots() {
+        if (maxRunTime.isNegative() || maxRunTime.isZero() || batchPause.isNegative()) {
+            throw new IllegalArgumentException("Invalid snapshot maintenance time budget");
+        }
+        long started = nanoTime.getAsLong();
         Instant cutoff = Instant.now().minus(minimumAge);
         int remainingBatches = maxBatches;
+        boolean attempted = false;
         boolean successful = true;
-        for (long version : jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class)) {
+        var versions = jdbc.queryForList("SELECT id FROM story_clustering_versions ORDER BY id", Long.class);
+        int start = Math.max(0, versions.indexOf(nextVersion));
+        versions: for (int offset = 0; offset < versions.size(); offset++) {
+            long version = versions.get((start + offset) % versions.size());
             while (remainingBatches > 0) {
+                if (attempted && nanoTime.getAsLong() - started >= maxRunTime.toNanos()) {
+                    break versions;
+                }
+                // A busy version must not monopolize every bounded poll; batch checkpoints are durable.
+                nextVersion = versions.get((start + offset + 1) % versions.size());
                 Batch batch;
                 try {
+                    attempted = true;
                     batch = compactBatch(version, cutoff);
                 } catch (QueryTimeoutException | CannotAcquireLockException | TransactionTimedOutException exception) {
                     successful = false;
@@ -95,6 +118,16 @@ class StorySnapshotRetention {
                 LOGGER.info("Story snapshot retention: snapshot={} removedPairs={} removedMembers={} complete={} archiveMs={} elapsedMs={}",
                         batch.snapshotId(), batch.removedPairs(), batch.removedMembers(), batch.complete(),
                         batch.archiveMillis(), batch.elapsedMillis());
+                if (remainingBatches > 0 && !batchPause.isZero()) {
+                    try {
+                        // Pause after commit, holding neither a database connection nor the version lock.
+                        TimeUnit.NANOSECONDS.sleep(batchPause.toNanos());
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        successful = false;
+                        break versions;
+                    }
+                }
             }
             if (remainingBatches == 0) break;
         }

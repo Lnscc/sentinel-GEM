@@ -2,6 +2,7 @@ package com.example.globalnewsenginev1.stories.snapshot;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.QueryTimeoutException;
@@ -20,6 +21,9 @@ class SnapshotArticleSetBackfill {
     private static final Logger LOGGER = LoggerFactory.getLogger(SnapshotArticleSetBackfill.class);
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
+    @Value("${stories.snapshots.article-sets.backfill.max-pages-per-run:2}")
+    private int maxPages = 2;
+    private long nextVersion;
 
     SnapshotArticleSetBackfill(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
@@ -31,14 +35,19 @@ class SnapshotArticleSetBackfill {
             initialDelayString = "${stories.snapshots.article-sets.backfill.initial-delay:PT10S}",
             fixedDelayString = "${stories.snapshots.article-sets.backfill.poll-interval:PT1S}")
     void prepareLegacySets() {
+        if (maxPages <= 0) throw new IllegalArgumentException("Snapshot backfill page budget must be positive");
         if (!Boolean.TRUE.equals(jdbc.execute((ConnectionCallback<Boolean>) connection ->
                 "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())))) return;
         long deadline = System.nanoTime() + 1_000_000_000L;
         int pages = 0;
-        for (long version : jdbc.queryForList("""
+        var versions = jdbc.queryForList("""
                 SELECT id FROM story_clustering_versions ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, id
-                """, Long.class)) {
-            while (pages < 16 && System.nanoTime() < deadline) {
+                """, Long.class);
+        int start = Math.max(0, versions.indexOf(nextVersion));
+        for (int offset = 0; offset < versions.size(); offset++) {
+            long version = versions.get((start + offset) % versions.size());
+            while (pages < maxPages && System.nanoTime() < deadline) {
+                nextVersion = versions.get((start + offset + 1) % versions.size());
                 try {
                     if (!Boolean.TRUE.equals(transaction.execute(status -> preparePage(version)))) break;
                     pages++;
@@ -50,7 +59,7 @@ class SnapshotArticleSetBackfill {
         }
     }
 
-    private boolean preparePage(long version) {
+    boolean preparePage(long version) {
         jdbc.execute("SET LOCAL statement_timeout = '1s'");
         jdbc.execute("SET LOCAL lock_timeout = '50ms'");
         if (!Boolean.TRUE.equals(jdbc.queryForObject("SELECT pg_try_advisory_xact_lock(?)", Boolean.class, version))) {

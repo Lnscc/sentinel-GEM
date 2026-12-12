@@ -29,6 +29,19 @@ public final class SnapshotArticleSets {
                 """, Boolean.class, snapshotId));
     }
 
+    // Only a newly created snapshot may use canonical input IDs instead of reading frozen members.
+    void create(long snapshotId, long[] articleIds) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Snapshot article preparation requires a transaction");
+        }
+        var articles = new Roaring64NavigableMap(false);
+        for (long article : articleIds) articles.addLong(article);
+        jdbc.update("""
+                INSERT INTO story_snapshot_article_sets(snapshot_id, article_ids) VALUES (?, ?)
+                ON CONFLICT DO NOTHING
+                """, snapshotId, SnapshotArticleSetCodec.encode(articles));
+    }
+
     public boolean prepareBatch(long snapshotId, int pageSize) {
         if (pageSize <= 0) throw new IllegalArgumentException("pageSize must be positive");
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {

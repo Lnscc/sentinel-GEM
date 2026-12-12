@@ -150,7 +150,7 @@ class StorySnapshotRepository {
 
     List<SnapshotInput> findSnapshotInputs(long versionId, Instant watermark, Instant cutoff) {
         return jdbcTemplate.query("""
-                SELECT input.id AS article_input_id, input.article_ref,
+                SELECT input.id AS article_input_id, input.article_id, input.article_ref,
                        input.article_input_fingerprint, input.effective_at,
                        input.effective_at_source, input.normalized_title, input.title_input_hash,
                        artifact.id AS embedding_artifact_id, artifact.vector_hash,
@@ -181,7 +181,7 @@ class StorySnapshotRepository {
                 resultSet.getLong("embedding_artifact_id"),
                 resultSet.getString("vector_hash"),
                 null,
-                resultSet.getInt("embedding_dimension")),
+                resultSet.getInt("embedding_dimension"), null, resultSet.getLong("article_id")),
                 Timestamp.from(watermark), versionId, Timestamp.from(cutoff), Timestamp.from(watermark));
     }
 
@@ -236,7 +236,7 @@ class StorySnapshotRepository {
                         WHERE membership.clustering_version_id = input.clustering_version_id
                           AND membership.article_ref = input.article_ref AND membership.current_marker = 1)
                 )
-                SELECT input.id AS article_input_id, frozen.article_ref,
+                SELECT input.id AS article_input_id, input.article_id, frozen.article_ref,
                        frozen.article_input_fingerprint, input.effective_at, input.effective_at_source,
                        frozen.normalized_title, input.title_input_hash,
                        frozen.embedding_artifact_id, frozen.vector_hash, artifact.embedding_dimension
@@ -261,7 +261,7 @@ class StorySnapshotRepository {
                 row.getTimestamp("effective_at").toInstant(), row.getString("effective_at_source"),
                 row.getString("normalized_title"), row.getString("title_input_hash"),
                 row.getLong("embedding_artifact_id"), row.getString("vector_hash"), null,
-                row.getInt("embedding_dimension")));
+                row.getInt("embedding_dimension"), null, row.getLong("article_id")));
     }
 
     Snapshot ensureSnapshot(
@@ -331,8 +331,13 @@ class StorySnapshotRepository {
                     "Snapshot member count differs from its canonical input");
         }
         var articleSets = new SnapshotArticleSets(jdbcTemplate);
-        while (!articleSets.prepareBatch(snapshot.id(), 5000)) {
-            // Freeze the complete set in the same transaction as the immutable members.
+        if (snapshot.created() && inputs.stream().allMatch(input -> input.articleId() > 0)) {
+            // These IDs came from the canonical input query: avoid rereading every new member.
+            articleSets.create(snapshot.id(), inputs.stream().mapToLong(SnapshotInput::articleId).toArray());
+        } else {
+            while (!articleSets.prepareBatch(snapshot.id(), 5000)) {
+                // Retry and legacy callers retain resumable preparation from immutable members.
+            }
         }
         return snapshot;
     }
@@ -489,7 +494,7 @@ class StorySnapshotRepository {
         return inputs.stream().map(input -> new SnapshotInput(input.articleInputId(), input.articleRef(),
                 input.articleInputFingerprint(), input.effectiveAt(), input.effectiveAtSource(), input.normalizedTitle(),
                 input.titleInputHash(), input.embeddingArtifactId(), input.vectorHash(), null,
-                input.embeddingDimension(), vectors.get(input.articleInputId()))).toList();
+                input.embeddingDimension(), vectors.get(input.articleInputId()), input.articleId())).toList();
     }
 
     private List<SnapshotInput> loadSnapshotInputs(long snapshotId, boolean decodeVectors) {
@@ -499,7 +504,7 @@ class StorySnapshotRepository {
     private List<SnapshotInput> loadSnapshotInputs(long snapshotId, boolean decodeVectors, boolean loadVectors) {
         return jdbcTemplate.query(connection -> {
             var statement = connection.prepareStatement("""
-                SELECT input.id AS article_input_id, input.article_ref,
+                SELECT input.id AS article_input_id, input.article_id, input.article_ref,
                        member.article_input_fingerprint, input.effective_at,
                        input.effective_at_source, member.normalized_title, input.title_input_hash,
                        artifact.id AS embedding_artifact_id, member.vector_hash,
@@ -529,7 +534,7 @@ class StorySnapshotRepository {
                     resultSet.getString("title_input_hash"),
                     resultSet.getLong("embedding_artifact_id"),
                     hash, decodeVectors ? null : bytes, dimension,
-                    decodeVectors ? ExactCosine.decode(bytes, dimension, hash) : null);
+                    decodeVectors ? ExactCosine.decode(bytes, dimension, hash) : null, resultSet.getLong("article_id"));
         });
     }
 
@@ -683,8 +688,18 @@ class StorySnapshotRepository {
             String vectorHash,
             byte[] vectorBytes,
             int embeddingDimension,
-            float[] decodedVector
+            float[] decodedVector,
+            long articleId
     ) {
+        SnapshotInput(long articleInputId, String articleRef, String articleInputFingerprint,
+                      Instant effectiveAt, String effectiveAtSource, String normalizedTitle, String titleInputHash,
+                      long embeddingArtifactId, String vectorHash, byte[] vectorBytes, int embeddingDimension,
+                      float[] decodedVector) {
+            this(articleInputId, articleRef, articleInputFingerprint, effectiveAt, effectiveAtSource,
+                    normalizedTitle, titleInputHash, embeddingArtifactId, vectorHash, vectorBytes,
+                    embeddingDimension, decodedVector, 0);
+        }
+
         SnapshotInput(long articleInputId, String articleRef, String articleInputFingerprint,
                       Instant effectiveAt, String effectiveAtSource, String normalizedTitle, String titleInputHash,
                       long embeddingArtifactId, String vectorHash, byte[] vectorBytes, int embeddingDimension) {
