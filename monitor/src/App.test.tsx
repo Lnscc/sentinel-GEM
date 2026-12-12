@@ -463,7 +463,9 @@ describe("Globales Lagebild", () => {
     expect(mapLibre.getClusterLeaves).toHaveBeenCalledWith(7, 3, 0);
     expect(cluster.querySelectorAll(".live-map-marker__image")).toHaveLength(3);
     expect(cluster).toHaveTextContent("3");
-    await user.click(cluster);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cluster mit 3 Ereignissen" }).querySelector("img"))
+      .toHaveAttribute("data-source", thumbnail));
+    await user.click(screen.getByRole("button", { name: "Cluster mit 3 Ereignissen" }));
     await waitFor(() => expect(mapLibre.easeTo).toHaveBeenCalledWith({ center: [13.4, 52.5], zoom: 5 }));
 
     mapLibre.state.queryFeatures = null;
