@@ -7,6 +7,52 @@ final class RetainedStorySql {
     // The first parameter is the fixed article first-seen cutoff; version follows.
     static final String FROM = from(true);
     static final String MAP_FROM = from(false);
+    static final String SELECTION_FROM = selectionFrom();
+
+    // Selection only needs membership visibility and the retained sort/filter values.
+    // Representative metadata is resolved after pagination, or before text search.
+    private static String selectionFrom() {
+        return """
+            FROM (
+              SELECT stored.id, stored.public_id, stored.clustering_version_id, stored.state,
+                     CASE WHEN stored.expired_member_count > 0 THEN %s ELSE stored.effective_from END AS effective_from,
+                     CASE WHEN stored.expired_member_count > 0 THEN %s ELSE stored.effective_to END AS effective_to,
+                     CASE WHEN stored.expired_member_count > 0 THEN %s ELSE stored.member_count END AS member_count,
+                     CASE WHEN stored.expired_member_count > 0 THEN %s ELSE stored.independent_report_count END AS independent_report_count,
+                     stored.expired_member_count, stored.retention_cutoff
+              FROM (
+                WITH bounds AS (SELECT CAST(? AS TIMESTAMP WITH TIME ZONE) AS cutoff),
+                expired AS (
+                  SELECT DISTINCT member.story_id, member.clustering_version_id
+                  FROM articles article
+                  JOIN story_memberships member ON member.article_id = article.id
+                  CROSS JOIN bounds
+                  WHERE article.first_seen_at < bounds.cutoff AND member.current_marker = 1
+                )
+                SELECT stored.*, bounds.cutoff AS retention_cutoff,
+                       CASE WHEN expired.story_id IS NOT NULL THEN 1 ELSE 0 END AS expired_member_count
+                FROM stories stored
+                CROSS JOIN bounds
+                LEFT JOIN expired ON expired.story_id = stored.id
+                  AND expired.clustering_version_id = stored.clustering_version_id
+              ) stored
+            ) story
+            JOIN story_clustering_versions version
+              ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
+            LEFT JOIN story_locations primary_location
+              ON primary_location.story_id = story.id AND primary_location.rank = 1
+             AND story.expired_member_count = 0
+            WHERE story.state <> 'SUPERSEDED'
+              AND EXISTS (
+                SELECT 1 FROM story_memberships member
+                JOIN articles article ON article.id = member.article_id
+                WHERE member.story_id = story.id AND member.clustering_version_id = story.clustering_version_id
+                  AND member.current_marker = 1 AND article.first_seen_at >= story.retention_cutoff
+              )
+            """.formatted(retained("MIN(COALESCE(input.effective_at, article.first_seen_at))", true),
+                retained("MAX(COALESCE(input.effective_at, article.first_seen_at))", true),
+                retained("COUNT(*)", false), retained("COUNT(DISTINCT input.title_input_hash)", true));
+    }
 
     private static String retained(String expression, boolean inputs) {
         return """

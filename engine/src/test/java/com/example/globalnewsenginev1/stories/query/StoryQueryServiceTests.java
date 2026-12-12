@@ -624,6 +624,52 @@ class StoryQueryServiceTests {
                 new StorySearchCriteria(null, null, null, null, null, null, null, 168)).stories()).hasSize(1);
     }
 
+    @Test
+    void selectsExactPagesAndMapVisibilityBeforeHydratingFallbackRepresentatives() {
+        seedVersion(1, "visible-version", "ACTIVE");
+        for (int id = 1; id <= 6; id++) {
+            seedArticle(id, "article-" + id, "2026-09-01T10:00:00Z");
+            seedStory(id, 1, "article-" + id, "ACTIVE", "2026-09-01T10:00:00Z");
+            seedLocation(id, "Berlin", "GM", "GM16", 52, 13, 100, 1, 1);
+        }
+        seedArticle(7, "expired", "2026-08-28T23:59:59Z");
+        seedMember(1, 1, 7, 1, "OLD_MEMBER");
+        seedProjectionCounts(1, 2, 2, 999);
+        // Missing and non-current preferred representatives still have retained fallback members.
+        jdbc.update("UPDATE stories SET representative_article_id = 999 WHERE id = ?", new UUID(0, 2));
+        jdbc.update("DELETE FROM story_memberships WHERE story_id = ?", new UUID(0, 2));
+        seedMember(2, 1, 3, 1, "FALLBACK");
+        jdbc.update("UPDATE story_memberships SET current_marker = NULL WHERE story_id = ?", new UUID(0, 3));
+        seedMember(3, 1, 4, 1, "FALLBACK");
+        jdbc.update("DELETE FROM story_memberships WHERE story_id = ?", new UUID(0, 4));
+        jdbc.update("UPDATE story_memberships SET article_ref = 'invalid-reference' WHERE story_id = ?", new UUID(0, 6));
+        seedGkg(3, 3, "Replacement headline", "[]");
+        seedProjectionCounts(2, 1, 1, 4);
+        seedProjectionCounts(3, 1, 1, 3);
+        seedProjectionCounts(5, 1, 1, 5);
+        seedProjectionCounts(6, 1, 1, 2);
+
+        StoryPage page = service.stories(2, 2, "priority", "desc");
+        assertThat(page.total()).isEqualTo(5);
+        assertThat(page.stories()).extracting(StorySummary::id)
+                .containsExactly(new UUID(1, 3), new UUID(1, 6));
+        assertThat(page.stories().getFirst().representativeArticle().id()).isEqualTo(4);
+        assertThat(service.stories(20, 2, "priority", "desc").total()).isEqualTo(5);
+        assertThat(service.stories(20, 2, "priority", "desc").stories()).isEmpty();
+        assertThat(service.stories(0, 10, "priority", "desc").stories())
+                .extracting(StorySummary::id).containsExactly(new UUID(1, 5), new UUID(1, 2),
+                        new UUID(1, 3), new UUID(1, 6), new UUID(1, 1));
+        assertThat(service.mapPositions(StorySearchCriteria.defaults())).extracting(StoryMapPosition::id)
+                .containsExactly(new UUID(1, 2), new UUID(1, 3), new UUID(1, 5), new UUID(1, 6));
+        StoryPage country = service.stories(0, 10, "priority", "desc",
+                new StorySearchCriteria(null, null, null, null, "GM", null, null));
+        assertThat(country.total()).isEqualTo(4);
+        StoryPage search = service.stories(0, 10, "priority", "desc",
+                new StorySearchCriteria(null, null, "replacement headline", null, null, null, null));
+        assertThat(search.total()).isOne();
+        assertThat(search.stories()).extracting(StorySummary::id).containsExactly(new UUID(1, 2));
+    }
+
     private void seedArticle(long id, String ref, String seenAt) {
         seedArticle(id, ref, "example.org", seenAt);
     }

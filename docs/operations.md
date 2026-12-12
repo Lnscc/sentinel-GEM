@@ -56,6 +56,25 @@ weder reale VPS-IOPS noch die normale Pipeline- und Vordergrundlastpruefung in
 GEM-129. Groesse, Zusatzreserve und der vorbereitete physische Erstabbau sind
 deshalb gemeinsam zu bewerten.
 
+## API-Komprimierung
+
+Der Monitor-Proxy komprimiert JSON-Antworten unter `/api/` mit gzip, wenn der
+Client gzip akzeptiert. Die Mindestgroesse ist 1.024 Bytes bei bekannter
+Antwortlaenge; bei Streaming-Antworten kann nginx auch kleinere Antworten
+komprimieren. `Vary: Accept-Encoding` trennt die Darstellungen fuer HTTP-Caches.
+`identity` und `gzip;q=0` bleiben unkomprimiert. Die Engine liefert bei direktem
+Zugriff weiterhin unkomprimiertes JSON; Statuscodes und JSON-Vertraege bleiben
+unveraendert. Bilder werden nicht zusaetzlich komprimiert.
+
+`python scripts/test_api_compression.py` prueft das echte nginx-Template in
+einem isolierten Docker-Container gegen feste JSON-Antworten, einschliesslich
+Proxy-Header, leerer Antwort und HTTP 400. Die Postman-Collection prueft
+ausgehandeltes Encoding und den weiterhin dekodierbaren API-Vertrag; fuer den
+Compose-Monitor `baseUrl` auf `http://localhost:5173/api` setzen (Vite nutzt
+weiterhin den direkten Engine-Proxy).
+Die Aenderung wird mit dem Monitor-Image ausgeliefert; Rueckweg ist dessen
+vorherige Image-Version.
+
 ## Start
 
 Die Engine setzt bei jeder neuen Hikari-Datenbankverbindung `SET jit = off`.

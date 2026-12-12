@@ -54,3 +54,7 @@ Lokale Rohbelege: `target/production-story-explain*.txt`,
 `target/gem139-postgres-tests.log`. Temporaere eigene PostgreSQL-Testinstanz;
 keine Produktionsdaten fuer Tests verwendet. Noch kein Commit, Push oder
 Deployment; oeffentliche Antwortzeiten nach Release sind noch zu pruefen.
+
+Die vorbereitete weitere SQL-/Komprimierungsoptimierung vom 12. Dezember und
+ihre separate Releasegrenze stehen im
+[Folgebericht](GEM-139-query-pagination-2026-12-12.md).
