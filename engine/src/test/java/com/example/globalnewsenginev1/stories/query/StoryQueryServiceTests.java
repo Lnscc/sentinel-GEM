@@ -28,6 +28,8 @@ class StoryQueryServiceTests {
         dataSource.setURL("jdbc:h2:mem:story-queries-" + System.nanoTime()
                 + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("CREATE TABLE story_projection_dirty_sources(source_key TEXT PRIMARY KEY,article_id BIGINT,read_invalidated BOOLEAN DEFAULT false)");
+        jdbc.execute("CREATE TABLE story_read_certificates(story_id UUID PRIMARY KEY,retention_floor TIMESTAMP WITH TIME ZONE)");
         jdbc.execute("CREATE TABLE story_clustering_versions (id BIGINT PRIMARY KEY, version_key VARCHAR(128), status VARCHAR(16))");
         jdbc.execute("""
                 CREATE TABLE articles (id BIGINT PRIMARY KEY, canonical_url TEXT, url_hash VARCHAR(64),
