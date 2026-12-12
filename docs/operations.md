@@ -75,6 +75,7 @@ weiterhin den direkten Engine-Proxy).
 Die Aenderung wird mit dem Monitor-Image ausgeliefert; Rueckweg ist dessen
 vorherige Image-Version.
 
+<<<<<<< HEAD
 Statische JavaScript-, CSS-, SVG- und HTML-Dateien werden ebenfalls ausgehandelt
 mit gzip ausgeliefert. Bilder bleiben unkomprimiert. Die gleiche lokale Pruefung
 deckt statische Dateien, `Via`, `identity` und `gzip;q=0` ab. Der Browser muss HTTP/2
@@ -119,6 +120,25 @@ unabhaengigen, noch nicht ausgelieferten V49 eingeordnet und muss bei veraendert
 Releasereihenfolge vor Anwendung erneut geprueft werden.
 Der [lokale Ladezeitnachweis](performance/GEM-139-followup-2026-12-12.md) trennt
 Buildgroessen, synthetische SQL-Vergleiche und die noch offene Produktionsabnahme.
+=======
+## Begrenzte Snapshot-Hintergrundarbeit
+
+Neue Snapshots speichern ihre exakte Artikelmenge aus den bereits kanonisch
+geladenen Artikel-IDs in derselben Transaktion. Das erneute Lesen aller gerade
+geschriebenen Mitgliedschaften entfaellt. Alte oder unvollstaendige Snapshots
+behalten die wiederaufnehmbare Vorbereitung ueber gespeicherte Seitenpositionen.
+
+`stories.snapshots.retention.max-run-time=PT2S` begrenzt einen Wartungslauf zwischen
+abgeschlossenen Batches. Ein einzelner Batch behaelt sein Transaktions-/SQL-Limit.
+`stories.snapshots.retention.batch-pause=PT0.025S` gibt zwischen Transaktionen ohne
+Verbindung oder Versionslock Ressourcen frei. Die Standardpause zwischen Polls
+ist `stories.snapshots.retention.poll-interval=PT10S`.
+`stories.snapshots.article-sets.backfill.max-pages-per-run=2` begrenzt die separate
+Legacy-Vorbereitung auf zwei Seiten je Poll; bestehende Checkpoints und Zeitlimits
+bleiben erhalten. Unter realer Verarbeitung sowohl API-p95 als auch dauerhaften
+Bereinigungsrueckstand beobachten; kurze lokale Abfragen allein belegen keine
+ausreichende Produktionskapazitaet.
+>>>>>>> d88739c (perf: bound snapshot work and avoid member rereads (GEM-146))
 
 ## Start
 
