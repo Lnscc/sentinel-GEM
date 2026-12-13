@@ -6,59 +6,98 @@ const firstPage = { stories: [{
   location: null, memberCount: 1, sourceCount: 1,
 }], total: 1 };
 
-test("priorisiert Ereignisse vor Kartenabrufen und bleibt bei verzögertem Kartenmodul bedienbar", async ({ page }) => {
-  let releaseStories!: () => void;
-  let releaseMap!: () => void;
-  const storiesReady = new Promise<void>((resolve) => { releaseStories = resolve; });
-  const mapReady = new Promise<void>((resolve) => { releaseMap = resolve; });
-  let maps = 0;
-  let countries = 0;
-  let mapModules = 0;
-  await page.route("**/src/features/live-map/LiveMap.tsx*", async (route) => {
-    mapModules++;
-    await mapReady;
-    await route.continue();
+for (const idleCallback of [true, false]) {
+  test(`lädt das Kartenmodul vor der Listenantwort und hält Ereignisse unabhängig (${idleCallback ? "Idle" : "Timer"})`, async ({ page }) => {
+    if (!idleCallback) await page.addInitScript(() => {
+      Object.defineProperty(window, "requestIdleCallback", { value: undefined });
+    });
+    let releaseStories!: () => void;
+    let releaseMap!: () => void;
+    const storiesReady = new Promise<void>((resolve) => { releaseStories = resolve; });
+    const mapReady = new Promise<void>((resolve) => { releaseMap = resolve; });
+    let maps = 0;
+    let countries = 0;
+    let mapModules = 0;
+    let abortedPreloads = 0;
+    page.on("requestfailed", (request) => {
+      if (new URL(request.url()).pathname === "/src/features/live-map/LiveMap.tsx"
+        && request.resourceType() === "fetch") abortedPreloads++;
+    });
+    const starts: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/stories") starts.push("stories");
+      if (path === "/src/features/live-map/LiveMap.tsx") starts.push("module");
+    });
+    await page.route("**/src/features/live-map/LiveMap.tsx*", async (route) => {
+      mapModules++;
+      await mapReady;
+      if (!route.request().failure()) await route.continue();
+    });
+    await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
+      json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dbeae3" } }] },
+    }));
+    await page.route("**/api/stories**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/countries")) { countries++; return route.fulfill({ json: [] }); }
+      if (url.pathname.endsWith("/map-positions")) { maps++; return route.fulfill({ json: [] }); }
+      if (url.pathname.endsWith("/map-markers")) return route.fulfill({ json: [] });
+      await storiesReady;
+      return route.fulfill({ json: firstPage });
+    });
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("heading", { name: "Priorisierte Ereignisse" })).toBeVisible();
+      await expect.poll(() => mapModules).toBe(1);
+      expect(starts.indexOf("stories")).toBeGreaterThanOrEqual(0);
+      expect(starts.indexOf("module")).toBeGreaterThan(starts.indexOf("stories"));
+      expect(maps).toBe(0);
+      expect(countries).toBe(0);
+      expect(await page.locator("canvas").count()).toBe(0);
+
+      releaseStories();
+      await expect.poll(() => abortedPreloads).toBe(1);
+      await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toBeVisible();
+      await expect(page.getByText("Karte wird vorbereitet …")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
+      expect(countries).toBe(0);
+      expect(await page.locator("canvas").count()).toBe(0);
+
+      releaseMap();
+      await expect(page.getByLabel("Interaktive Weltkarte der aktuellen Ereignisse")).toBeVisible();
+      expect(maps).toBe(1);
+      expect(mapModules).toBe(2);
+    } finally {
+      releaseStories();
+      releaseMap();
+    }
   });
-  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => route.fulfill({
-    json: { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dbeae3" } }] },
-  }));
+}
+
+test("erhält Ereignisse und Navigation auch wenn das Vorladen der Karte fehlschlägt", async ({ page }) => {
+  let releaseStories!: () => void;
+  const storiesReady = new Promise<void>((resolve) => { releaseStories = resolve; });
+  let mapAttempts = 0;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/src/features/live-map/LiveMap.tsx*", (route) => { mapAttempts++; return route.abort(); });
   await page.route("**/api/stories**", async (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.endsWith("/countries")) { countries++; return route.fulfill({ json: [] }); }
-    if (url.pathname.endsWith("/map-positions")) { maps++; return route.fulfill({ json: [] }); }
-    if (url.pathname.endsWith("/map-markers")) return route.fulfill({ json: [] });
+    if (new URL(route.request().url()).pathname !== "/api/stories") return route.fulfill({ json: [] });
     await storiesReady;
     return route.fulfill({ json: firstPage });
   });
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  await expect(page.getByRole("heading", { name: "Priorisierte Ereignisse" })).toBeVisible();
-  expect(maps).toBe(0);
-  expect(countries).toBe(0);
-  expect(mapModules).toBe(0);
-
-  releaseStories();
-  await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toBeVisible();
-  await expect.poll(() => mapModules).toBe(1);
-  await expect(page.getByText("Karte wird vorbereitet …")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
-  expect(countries).toBe(0);
-  expect(await page.locator("canvas").count()).toBe(0);
-
-  releaseMap();
-  await expect(page.getByLabel("Interaktive Weltkarte der aktuellen Ereignisse")).toBeVisible();
-  expect(maps).toBe(1);
-});
-
-test("erhält Ereignisse und Navigation bei einem nicht verfügbaren Kartenmodul", async ({ page }) => {
-  await page.route("**/src/features/live-map/LiveMap.tsx*", (route) => route.abort());
-  await page.route("**/api/stories**", (route) => route.fulfill({
-    json: new URL(route.request().url()).pathname === "/api/stories" ? firstPage : [],
-  }));
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveText(/Die Karte konnte nicht geladen werden/);
-  await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
-  await expect(page.getByRole("link", { name: "Explore", exact: true })).toBeVisible();
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => mapAttempts).toBeGreaterThan(0);
+    releaseStories();
+    await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveText(/Die Karte konnte nicht geladen werden/);
+    await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
+    await expect(page.getByRole("link", { name: "Explore", exact: true })).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    releaseStories();
+  }
 });
 
 test("zeigt bei einem nicht verfügbaren Ansichtsmodul eine verständliche Fehlermeldung", async ({ page }) => {
