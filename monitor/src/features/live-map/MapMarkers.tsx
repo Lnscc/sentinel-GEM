@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import useMapThumbnail from "./useMapThumbnail";
+import ImagePreview from "../../shared/ImagePreview";
 
 const buttonStyle: CSSProperties = { position: "relative", padding: 0, border: 0, background: "transparent", cursor: "pointer" };
 
@@ -36,8 +37,7 @@ function ImageCard({ url, enabled, priority = 0, onSettled, offset = 0, selected
       boxShadow: selected ? "0 0 0 4px rgba(225, 130, 18, .24), 0 5px 14px rgba(11, 71, 52, .28)" : "0 5px 14px rgba(11, 71, 52, .28)",
       opacity: offset === 16 ? .75 : offset === 8 ? .9 : 1,
     }}>
-      <span className="live-map-marker__placeholder" aria-hidden="true" style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", color: "rgba(255,255,255,.8)", fontSize: 22 }}>▧</span>
-      {image.src && <img key={image.src} src={image.src} data-source={src} alt="" decoding="async" onError={(event) => { event.currentTarget.hidden = true; }} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }} />}
+      <ImagePreview src={image.src} source={src} pending={Boolean(src) && !image.settled} compact placeholderClassName="live-map-marker__placeholder" />
     </span>
   );
 }

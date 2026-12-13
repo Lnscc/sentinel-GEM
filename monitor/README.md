@@ -63,6 +63,10 @@ filter. Visible map markers share a four-request thumbnail queue; each cluster's
 first preview has priority over its two supplementary images. Offscreen requests
 are canceled and unused object URLs are released. Metadata batches update markers
 progressively rather than waiting for every batch to finish.
+Images in the list, details and map show a distinct loading label until the
+browser has loaded them. Missing sources and failed downloads or image decoding
+show an unavailable-image label in the same frame; changing the source resets
+the state. Map clusters keep the same states on each of their three cards.
 If the HTTPS gateway adds a Content Security Policy, its `img-src` must permit
 `blob:` for the decoded map previews; their network requests remain same-origin.
 
