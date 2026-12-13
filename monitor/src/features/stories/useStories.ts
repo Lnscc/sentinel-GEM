@@ -7,7 +7,7 @@ const PAGE_SIZE = 100;
 const REFRESH_INTERVAL_MS = 60_000;
 const SEARCH_DEBOUNCE_MS = 300;
 
-export default function useStories(filters: StoryFilterValues, mapBounds?: MapBounds) {
+export default function useStories(filters: StoryFilterValues, mapBounds?: MapBounds, onResponseHeaders?: () => void) {
   const queryValue = filters.query.trim();
   const bounds = mapBounds && [mapBounds.west, mapBounds.south, mapBounds.east, mapBounds.north]
     .map((value) => Number(value.toFixed(5))).join(",");
@@ -75,6 +75,7 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
     setError(undefined);
     fetch(`/api/stories?${query}`, { signal: controller.signal })
       .then((response) => {
+        if (!controller.signal.aborted) onResponseHeaders?.();
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json() as Promise<StoryPage>;
       })
@@ -94,7 +95,7 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
       .finally(() => { if (!controller.signal.aborted) setIsLoading(false); });
 
     return () => controller.abort();
-  }, [bounds, debouncedQuery, filters.hours, filters.country, queryValue, refreshKey]);
+  }, [bounds, debouncedQuery, filters.hours, filters.country, onResponseHeaders, queryValue, refreshKey]);
 
   return { page, countries, countriesError, loadCountries: () => setCountriesRequested(true), error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
 }
