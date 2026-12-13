@@ -560,12 +560,17 @@ class StorySnapshotRepository {
     List<ExistingAssignment> findExistingAssignments(long versionId, Instant cutoff) {
         return jdbcTemplate.query("""
                 SELECT membership.article_ref, membership.story_id,
+                       COALESCE(
+                       (SELECT preferred.article_ref FROM story_memberships preferred
+                        JOIN articles retained ON retained.id = preferred.article_id
+                        WHERE preferred.story_id = story.id AND preferred.current_marker = 1
+                          AND preferred.article_ref = story.representative_article_ref
+                          AND retained.first_seen_at >= ? LIMIT 1),
                        (SELECT candidate.article_ref FROM story_memberships candidate
                         JOIN articles retained ON retained.id = candidate.article_id
                         WHERE candidate.story_id = story.id AND candidate.current_marker = 1
                           AND retained.first_seen_at >= ?
-                        ORDER BY (candidate.article_ref = story.representative_article_ref) DESC,
-                                 retained.first_seen_at, candidate.article_ref LIMIT 1)
+                        ORDER BY retained.first_seen_at, candidate.article_ref LIMIT 1))
                            AS representative_article_ref
                 FROM story_memberships membership
                 JOIN stories story ON story.id = membership.story_id
@@ -579,7 +584,7 @@ class StorySnapshotRepository {
                 resultSet.getString("article_ref"),
                 resultSet.getObject("story_id", UUID.class),
                 resultSet.getString("representative_article_ref")),
-                Timestamp.from(cutoff), versionId, Timestamp.from(cutoff));
+                Timestamp.from(cutoff), Timestamp.from(cutoff), versionId, Timestamp.from(cutoff));
     }
 
     void insertDecision(
