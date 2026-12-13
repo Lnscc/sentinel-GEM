@@ -24,7 +24,7 @@ function hasValidLocation(position: StoryMapPosition) {
 }
 
 type MarkerLoader = ReturnType<typeof createMapMarkerLoader>;
-type RenderedMarker = { marker: Marker; root: Root; signature: string; clusterId?: number; loader: MarkerLoader };
+type RenderedMarker = { marker: Marker; root: Root; identity: string; signature: string; clusterId?: number; loader: MarkerLoader };
 
 function createMarker(content: ReactNode, coordinates: [number, number], anchor?: "bottom") {
   const element = document.createElement("div");
@@ -176,23 +176,24 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
         const renderLoaded = () => {
           if (version !== renderVersion.current) return;
           const details = loader.cache;
-          const previous = new Map(markersRef.current.map((marker) => [marker.signature, marker]));
-          const markerFor = (content: ReactNode, coordinates: [number, number], signature: string, clusterId?: number) => {
-            const existing = previous.get(signature);
+          const previous = new Map(markersRef.current.map((marker) => [marker.identity, marker]));
+          const markerFor = (content: ReactNode, coordinates: [number, number], identity: string, signature: string, clusterId?: number) => {
+            const existing = previous.get(identity);
             if (existing) {
-              if (clusterId !== undefined && (existing.loader !== loader || existing.clusterId !== clusterId)) {
+              if (existing.signature !== signature || existing.loader !== loader || existing.clusterId !== clusterId) {
                 flushSync(() => existing.root.render(content));
+                existing.signature = signature;
                 existing.clusterId = clusterId;
               }
               existing.loader = loader;
               return existing;
             }
             const anchor = clusterId === undefined ? "bottom" : undefined;
-            const marker = { ...createMarker(content, coordinates, anchor), signature, clusterId, loader };
+            const marker = { ...createMarker(content, coordinates, anchor), identity, signature, clusterId, loader };
             created.push(marker);
             return marker;
           };
-          const next = entries.filter(({ ids }) => ids.every((id) => details.has(id))).map(({ feature, coordinates, clusterId, ids }) => {
+          const next = entries.filter(({ ids }) => details.has(ids[0])).map(({ feature, coordinates, clusterId, ids }) => {
             if (clusterId !== undefined) {
               const imageUrls = ids.map((id) => details.get(id)?.imageUrl);
               return markerFor(
@@ -210,6 +211,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
                   }}
                 />,
                 coordinates,
+                JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated]),
                 JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated, imageUrls]),
                 clusterId,
               );
@@ -220,6 +222,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
             return markerFor(
               <StoryMapMarker title={detail.title || "Unbenanntes Ereignis"} imageUrl={detail.imageUrl} selected={selected} onClick={() => onSelect(detail.id)} />,
               coordinates,
+              JSON.stringify(["story", detail.id, coordinates]),
               JSON.stringify(["story", coordinates, detail, selected]),
             );
           });
@@ -232,9 +235,15 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
           removeRenderedMarkers(markersRef.current.filter((entry) => !rendered.has(entry)));
           markersRef.current = [...rendered];
         };
-        const missing = entries.flatMap(({ ids }) => ids.filter((id) => !loader.cache.has(id)));
+        const primary = entries.map(({ ids }) => ids[0]);
+        const additional = entries.flatMap(({ ids }) => ids.slice(1));
+        const missing = primary.filter((id) => !loader.cache.has(id));
         if (missing.length && markersRef.current.every((marker) => marker.loader === loader)) renderLoaded();
+        // Every visible cluster can start its first actual picture before extra preview metadata.
         await loader.load(missing, renderLoaded);
+        if (version !== renderVersion.current) return;
+        renderLoaded();
+        await loader.load(additional, renderLoaded);
         if (version !== renderVersion.current) return;
         renderLoaded();
         setMarkerError(undefined);
