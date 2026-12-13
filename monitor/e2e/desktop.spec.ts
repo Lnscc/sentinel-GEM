@@ -73,8 +73,12 @@ for (const width of [800, 960, 1280, 1600]) {
     await expect(page).toHaveURL(/q=/);
     const countries = page.getByRole("combobox", { name: "Land", exact: true });
     await countries.fill("Königreich");
-    await expect(page.getByRole("option", { name: country, exact: true })).toBeVisible();
+    const countryOption = page.getByRole("option", { name: country, exact: true });
+    await expect(countryOption).toBeVisible();
+    const countryOptionId = await countryOption.getAttribute("id");
+    expect(countryOptionId).toBeTruthy();
     await countries.press("ArrowDown");
+    await expect(countries).toHaveAttribute("aria-activedescendant", countryOptionId!);
     await countries.press("Enter");
     await expect(countries).toHaveValue(country);
     await page.getByRole("combobox", { name: "Zeitraum" }).click();
@@ -133,8 +137,12 @@ test("wählt das Land per Tastatur nach einer verzögerten Länderantwort", asyn
   await expect.poll(() => requested).toBe(true);
   await expect(page.getByRole("option", { name: country, exact: true })).toHaveCount(0);
   release();
-  await expect(page.getByRole("option", { name: country, exact: true })).toBeVisible();
+  const countryOption = page.getByRole("option", { name: country, exact: true });
+  await expect(countryOption).toBeVisible();
+  const countryOptionId = await countryOption.getAttribute("id");
+  expect(countryOptionId).toBeTruthy();
   await countries.press("ArrowDown");
+  await expect(countries).toHaveAttribute("aria-activedescendant", countryOptionId!);
   await countries.press("Enter");
   await expect(countries).toHaveValue(country);
   await expect(page).toHaveURL(/country=UK/);

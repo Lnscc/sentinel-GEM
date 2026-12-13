@@ -739,11 +739,12 @@ describe("Globales Lagebild", () => {
     await user.click(await screen.findByRole("heading", { name: "Ein wichtiges Ereignis" }));
     expect(await screen.findByRole("heading", { name: "Zugehörige Artikel" })).toBeInTheDocument();
 
+    await waitFor(() => expect(mapLibre.handlers.has("moveend")).toBe(true));
     mapLibre.state.bounds = [2, 48, 3, 49];
-    mapLibre.handlers.get("moveend")?.();
+    act(() => mapLibre.handlers.get("moveend")!());
 
     expect(await screen.findByRole("heading", { name: "Priorisierte Ereignisse" })).toBeInTheDocument();
-    expect(new URLSearchParams(window.location.search).get("bounds")).toBe("2,48,3,49");
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("bounds")).toBe("2,48,3,49"));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Ein wichtiges Ereignis" })).not.toBeInTheDocument());
     expect(screen.getByRole("heading", { name: "Ein anderes Ereignis" })).toBeInTheDocument();
     expect(screen.getByText("1 von 1")).toBeInTheDocument();
