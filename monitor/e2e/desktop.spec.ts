@@ -72,15 +72,22 @@ for (const width of [800, 960, 1280, 1600]) {
     await search.fill("Nachrichten".repeat(15));
     await expect(page).toHaveURL(/q=/);
     const countries = page.getByRole("combobox", { name: "Land", exact: true });
+    const countriesLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/stories/countries");
     await countries.fill("Königreich");
+    await (await countriesLoaded).finished();
     const countryOption = page.getByRole("option", { name: country, exact: true });
     await expect(countryOption).toBeVisible();
     const countryOptionId = await countryOption.getAttribute("id");
     expect(countryOptionId).toBeTruthy();
-    await countries.press("ArrowDown");
-    await expect(countries).toHaveAttribute("aria-activedescendant", countryOptionId!);
-    await countries.press("Enter");
-    await expect(countries).toHaveValue(country);
+    // Async options/input synchronization can reset MUI's highlight after it becomes visible.
+    await expect(async () => {
+      if (await countries.inputValue() === country) return;
+      await countries.press("ArrowDown");
+      expect(await countries.getAttribute("aria-activedescendant")).toBe(countryOptionId);
+      await countries.press("Enter");
+      expect(await countries.inputValue()).toBe(country);
+    }).toPass({ timeout: 5000 });
+    await expect(page).toHaveURL(/country=UK/);
     await page.getByRole("combobox", { name: "Zeitraum" }).click();
     await page.getByRole("option", { name: "Letzte 6 Stunden" }).click();
     await expect(page).toHaveURL(/hours=6/);
