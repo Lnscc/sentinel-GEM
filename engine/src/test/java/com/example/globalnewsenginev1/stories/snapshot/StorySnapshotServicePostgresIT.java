@@ -81,6 +81,43 @@ class StorySnapshotServicePostgresIT {
     }
 
     @Test
+    void existingAssignmentsPreferRetainedRepresentativeAndFallBackAtTheRetentionBoundary() {
+        activateIncrementalVersion();
+        for (String suffix : List.of("a", "b", "c")) {
+            insertReadyInput(VERSION_24_ELIGIBILITY, suffix, vector(1, 0), effectiveAt, null);
+        }
+        assertThat(service().processIncremental(1).succeededVersions()).isOne();
+        var repository = new StorySnapshotRepository(jdbc);
+        long version = versionId(VERSION_24_ELIGIBILITY);
+        UUID story = story("a");
+        assertThat(story("b")).isEqualTo(story);
+        assertThat(story("c")).isEqualTo(story);
+        String preferred = jdbc.queryForObject("SELECT representative_article_ref FROM stories WHERE id = ?",
+                String.class, story);
+        Instant cutoff = clock.instant().minus(Duration.ofDays(7));
+        // The preferred member wins even when another retained member was seen earlier.
+        jdbc.update("UPDATE articles SET first_seen_at = ?", java.sql.Timestamp.from(cutoff));
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(cutoff.plusSeconds(1)), preferred);
+        assertThat(repository.findExistingAssignments(version, cutoff)).hasSize(3)
+                .extracting(StorySnapshotRepository.ExistingAssignment::representativeArticleRef)
+                .containsOnly(preferred);
+
+        jdbc.update("UPDATE articles SET first_seen_at = ? WHERE url_hash = ?",
+                java.sql.Timestamp.from(cutoff.minusSeconds(1)), preferred);
+        String fallback = List.of(ref("a"), ref("b"), ref("c")).stream()
+                .filter(ref -> !ref.equals(preferred)).sorted().findFirst().orElseThrow();
+        var retained = repository.findExistingAssignments(version, cutoff);
+        assertThat(retained).hasSize(2)
+                .extracting(StorySnapshotRepository.ExistingAssignment::representativeArticleRef)
+                .containsOnly(fallback);
+        assertThat(retained).extracting(StorySnapshotRepository.ExistingAssignment::articleRef)
+                .doesNotContain(preferred).isSorted();
+        jdbc.update("UPDATE articles SET first_seen_at = ?", java.sql.Timestamp.from(cutoff.minusSeconds(1)));
+        assertThat(repository.findExistingAssignments(version, cutoff)).isEmpty();
+    }
+
+    @Test
     void snapshotWindowUsesFirstSeenAndCannotBeRenewedByAnUpdate() {
         insertReadyInput(VERSION_24, "a", vector(1, 0), effectiveAt, null);
         insertReadyInput(VERSION_24, "b", vector(1, 0), effectiveAt, null);
