@@ -56,19 +56,27 @@ public class ThumbnailSourceRepository {
 
     public List<Long> preparationCandidates(int limit) {
         return jdbc.query(connection -> {
+            // Bound each version's priority scan before merging; a global join sorts the full retained set.
             var statement = connection.prepareStatement("""
-                SELECT DISTINCT s.representative_article_id, s.member_count, s.effective_to, s.id
-                FROM stories s
-                JOIN story_clustering_versions v ON v.id = s.clustering_version_id AND v.status = 'ACTIVE'
-                JOIN articles a ON a.id = s.representative_article_id AND a.first_seen_at >= ?
-                WHERE s.state <> 'SUPERSEDED'
-                  AND EXISTS (SELECT 1 FROM gdelt_gkg g WHERE g.article_id = a.id
-                              AND g.main_image_url IS NOT NULL AND TRIM(g.main_image_url) <> '')
-                ORDER BY s.member_count DESC, s.effective_to DESC, s.id DESC
+                SELECT candidate.representative_article_id
+                FROM story_clustering_versions v
+                CROSS JOIN LATERAL (
+                    SELECT s.representative_article_id, s.member_count, s.effective_to, s.id
+                    FROM stories s
+                    JOIN articles a ON a.id = s.representative_article_id AND a.first_seen_at >= ?
+                    WHERE s.clustering_version_id = v.id AND s.state <> 'SUPERSEDED'
+                      AND EXISTS (SELECT 1 FROM gdelt_gkg g WHERE g.article_id = a.id
+                                  AND g.main_image_url IS NOT NULL AND TRIM(g.main_image_url) <> '')
+                    ORDER BY s.member_count DESC, s.effective_to DESC, s.id DESC
+                    LIMIT ?
+                ) candidate
+                WHERE v.status = 'ACTIVE'
+                ORDER BY candidate.member_count DESC, candidate.effective_to DESC, candidate.id DESC
                 LIMIT ?
                 """);
             statement.setTimestamp(1, Timestamp.from(retention.cutoff()));
             statement.setInt(2, limit);
+            statement.setInt(3, limit);
             statement.setQueryTimeout(2);
             return statement;
         }, (rs, row) -> rs.getLong(1));
