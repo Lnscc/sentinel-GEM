@@ -96,6 +96,7 @@ public class StoryQueryService {
     private final String storySelect;
     private final String countriesSql;
     private final String pageFrom;
+    private final boolean postgres;
 
     public StoryQueryService(JdbcTemplate jdbcTemplate, String visibleVersion) {
         this(jdbcTemplate, visibleVersion, new RetentionWindow());
@@ -107,7 +108,7 @@ public class StoryQueryService {
         this.retention = retention;
         this.jdbcTemplate = jdbcTemplate;
         this.visibleVersion = visibleVersion;
-        boolean postgres = isPostgres(jdbcTemplate);
+        this.postgres = isPostgres(jdbcTemplate);
         this.storyFrom = postgres ? VISIBLE_STORY : RetainedStorySql.LEGACY_FROM;
         this.mapFrom = postgres ? RetainedStorySql.MAP_FROM : RetainedStorySql.LEGACY_MAP_FROM;
         this.storySelect = STORY_COLUMNS + ", COUNT(*) OVER() AS filtered_total " + storyFrom;
@@ -160,10 +161,15 @@ public class StoryQueryService {
         List<Object> parameters = new ArrayList<>();
         parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(visibleVersion);
-        parameters.addAll(uniqueIds);
         String placeholders = String.join(",", java.util.Collections.nCopies(uniqueIds.size(), "?"));
+        String from = mapFrom + " AND story.public_id IN (" + placeholders + ")";
+        if (postgres) {
+            from = RetainedStorySql.markersFrom(uniqueIds.size());
+            parameters.addAll(uniqueIds);
+        }
+        parameters.addAll(uniqueIds);
         return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url, story.representative_article_id "
-                + mapFrom + " AND story.public_id IN (" + placeholders + ") ORDER BY story.public_id",
+                + from + " ORDER BY story.public_id",
                 (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class),
                         rs.getString("representative_title"),
                         com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(
@@ -338,9 +344,13 @@ public class StoryQueryService {
     }
 
     public Optional<StoryDetail> story(UUID id) {
-        List<StorySummary> stories = jdbcTemplate.query(storySelect + """
-                  AND story.public_id = ?
-                """, (resultSet, rowNum) -> summary(resultSet), Timestamp.from(retention.cutoff()), visibleVersion, id);
+        String sql = postgres ? STORY_COLUMNS + RetainedStorySql.DETAIL_FROM
+                : storySelect + " AND story.public_id = ?";
+        Object[] parameters = postgres
+                ? new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id, id}
+                : new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id};
+        List<StorySummary> stories = jdbcTemplate.query(sql,
+                (resultSet, rowNum) -> summary(resultSet), parameters);
         if (stories.isEmpty()) {
             return Optional.empty();
         }

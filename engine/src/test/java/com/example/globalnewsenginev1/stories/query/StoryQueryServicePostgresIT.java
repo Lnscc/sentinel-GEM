@@ -474,6 +474,65 @@ class StoryQueryServicePostgresIT {
     }
 
     @Test
+    void markerAndDetailReadsOnlyClassifyTheirRequestedStories() throws Exception {
+        seedReadCertificates(10_000);
+        UUID first = UUID.fromString("00000000-0000-0001-0000-000000000001");
+        UUID second = UUID.fromString("00000000-0000-0001-0000-000000000002");
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        assertThat(service.mapMarkers(java.util.List.of(second, first, first)))
+                .extracting(StoryMapMarker::id).containsExactly(first, second);
+        assertThat(service.story(first)).isPresent();
+        String markerPlan = jdbc.queryForObject("EXPLAIN (ANALYZE, FORMAT JSON) SELECT story.public_id "
+                + RetainedStorySql.markersFrom(2), String.class,
+                time("2026-08-26T12:00:00Z"), "visible-version", first, second, first, second);
+        String detailPlan = jdbc.queryForObject("EXPLAIN (ANALYZE, FORMAT JSON) SELECT story.public_id "
+                + RetainedStorySql.DETAIL_FROM, String.class,
+                time("2026-08-26T12:00:00Z"), "visible-version", first, first);
+        JsonNode marker = new ObjectMapper().readTree(markerPlan).get(0).get("Plan");
+        JsonNode detail = new ObjectMapper().readTree(detailPlan).get(0).get("Plan");
+        assertThat(classifiedRows(marker)).as("Marker reads must not classify unrelated stories").isLessThanOrEqualTo(2);
+        assertThat(classifiedRows(detail)).as("Detail reads must not classify unrelated stories").isLessThanOrEqualTo(1);
+        assertThat(membershipRows(marker)).isZero();
+        assertThat(membershipRows(detail)).isZero();
+    }
+
+    @Test
+    void scopedReadsPreserveMissingDirtyAndExpiredCertificateFallbacks() throws Exception {
+        seedReadCertificates(4);
+        UUID first = UUID.fromString("00000000-0000-0001-0000-000000000001");
+        UUID second = UUID.fromString("00000000-0000-0001-0000-000000000002");
+        UUID third = UUID.fromString("00000000-0000-0001-0000-000000000003");
+        UUID fourth = UUID.fromString("00000000-0000-0001-0000-000000000004");
+        jdbc.update("DELETE FROM story_read_certificates WHERE story_id = (SELECT id FROM stories WHERE public_id = ?)", first);
+        jdbc.execute("UPDATE articles SET first_seen_at = TIMESTAMPTZ '2026-08-25T10:00:00Z' WHERE id = 2");
+        jdbc.execute("UPDATE articles SET canonical_url = 'https://updated.example.org/current' WHERE id = 3");
+        jdbc.update("UPDATE stories SET state = 'SUPERSEDED' WHERE public_id = ?", fourth);
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        var expected = jdbc.query("SELECT story.public_id, story.representative_title, story.representative_article_id, "
+                        + "story.representative_main_image_url " + RetainedStorySql.LEGACY_MAP_FROM + " ORDER BY story.public_id",
+                (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class), rs.getString("representative_title"),
+                        com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(rs.getLong("representative_article_id"),
+                                rs.getString("representative_main_image_url"))),
+                time("2026-08-26T12:00:00Z"), "visible-version");
+        assertThat(service.mapMarkers(java.util.List.of(first, second, third, fourth))).isEqualTo(expected);
+        assertThat(service.story(first)).isPresent();
+        assertThat(service.story(second).orElseThrow().representativeArticle().id()).isEqualTo(6);
+        assertThat(service.story(third).orElseThrow().representativeArticle().canonicalUrl())
+                .isEqualTo("https://updated.example.org/current");
+        assertThat(service.story(fourth)).isEmpty();
+        jdbc.execute("UPDATE story_clustering_versions SET status = 'RETIRED'");
+        assertThat(service.mapMarkers(java.util.List.of(first, second))).isEmpty();
+        assertThat(service.story(first)).isEmpty();
+    }
+
+    private long classifiedRows(JsonNode plan) {
+        long rows = plan.path("Subplan Name").asText().matches("CTE (certified|uncertified)")
+                ? plan.path("Actual Rows").asLong() : 0;
+        for (JsonNode child : plan.path("Plans")) rows = Math.max(rows, classifiedRows(child));
+        return rows;
+    }
+
+    @Test
     void cleanTenThousandStoryReadAvoidsAllMembershipValidationWork() throws Exception {
         seedReadCertificates(10_000);
         assertCertifiedEquivalent("2026-08-26T12:00:00Z");
