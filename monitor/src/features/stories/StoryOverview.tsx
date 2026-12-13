@@ -22,11 +22,38 @@ export default function StoryOverview() {
   const panelRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const returnPosition = useRef<{ top: number; listTop: number; id: string } | undefined>(undefined);
-  const { page, countries, countriesError, loadCountries, error, isLoading, lastLoadedAt, refreshKey, refresh } = useStories(filters, mapBounds);
+  const mapPreload = useRef<AbortController | undefined>(undefined);
+  const listHeadersReceived = useRef(false);
+  const prioritizeStories = useCallback(() => {
+    listHeadersReceived.current = true;
+    mapPreload.current?.abort();
+  }, []);
+  const { page, countries, countriesError, loadCountries, error, isLoading, lastLoadedAt, refreshKey, refresh } = useStories(filters, mapBounds, prioritizeStories);
+  useEffect(() => {
+    const href = document.querySelector<HTMLMetaElement>('meta[name="live-map-module"]')?.content;
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+    if (!href || saveData || initialUrlState.selectedId || listHeadersReceived.current) return;
+    const controller = new AbortController();
+    mapPreload.current = controller;
+    const preload = () => {
+      // Stop speculation at the response headers so the Story body owns the bandwidth.
+      void fetch(href, { priority: "low", signal: controller.signal })
+        .then((response) => response.arrayBuffer()).catch(() => undefined);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const idle = window.requestIdleCallback(preload);
+      return () => { window.cancelIdleCallback(idle); controller.abort(); };
+    }
+    const timeout = window.setTimeout(preload, 0);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, []);
   const [mapEnabled, setMapEnabled] = useState(false);
   useEffect(() => {
-    if (page || error || lastLoadedAt) setMapEnabled(true);
-  }, [page, error, lastLoadedAt]);
+    if (page || error || lastLoadedAt) {
+      prioritizeStories();
+      setMapEnabled(true);
+    }
+  }, [page, error, lastLoadedAt, prioritizeStories]);
   const mapData = useMapPositions(filters, refreshKey, mapEnabled);
 
   useLagebildUrlSync({ filters, mapBounds, selectedId });

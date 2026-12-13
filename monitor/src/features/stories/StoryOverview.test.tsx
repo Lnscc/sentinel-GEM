@@ -24,6 +24,8 @@ describe("StoryOverview", () => {
   beforeEach(() => window.history.replaceState(null, "", "/?story=ukraine-story"));
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     mapControl.pending = false;
     window.history.replaceState(null, "", "/");
   });
@@ -47,5 +49,31 @@ describe("StoryOverview", () => {
     expect(screen.getByRole("heading", { name: "Priorisierte Ereignisse" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Aktualisieren" })).toBeEnabled();
     expect(screen.getByRole("combobox", { name: "Zeitraum" })).toBeEnabled();
+  });
+
+  it.each(["Details", "Datensparen"])("startet keinen spekulativen Modulabruf bei %s", (mode) => {
+    const connection = Object.getOwnPropertyDescriptor(navigator, "connection");
+    if (mode === "Datensparen") {
+      window.history.replaceState(null, "", "/");
+      Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } });
+    }
+    const metadata = document.createElement("meta");
+    metadata.name = "live-map-module";
+    metadata.content = "/map-module-fixture.js";
+    document.head.appendChild(metadata);
+    vi.stubGlobal("requestIdleCallback", (callback: () => void) => { callback(); return 1; });
+    vi.stubGlobal("cancelIdleCallback", vi.fn());
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("[]"));
+
+    try {
+      render(<StoryOverview />);
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).not.toContain(metadata.content);
+    } finally {
+      metadata.remove();
+      if (mode === "Datensparen") {
+        if (connection) Object.defineProperty(navigator, "connection", connection);
+        else Reflect.deleteProperty(navigator, "connection");
+      }
+    }
   });
 });
