@@ -35,7 +35,7 @@ export default function StoryEventList({ page, error, isLoading, lastLoadedAt, m
       {stories.map((story, index) => (
         <ButtonBase component="article" role="listitem" id={`story-${story.id}`} key={story.id} onClick={() => onSelect(story.id)} sx={{ display: "grid", gridTemplateColumns: { xs: "28px 56px minmax(0, 1fr)", sm: "36px 72px minmax(0, 1fr)" }, gap: { xs: 1, sm: 1.5 }, width: "100%", p: { xs: 2, sm: 2.25 }, textAlign: "left", alignItems: "start", borderBottom: 1, borderColor: "divider", overflowWrap: "anywhere", "&:hover": { bgcolor: "#f8faf9" }, "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "primary.main", outlineOffset: -2 } }}>
           <Box sx={{ display: "grid", placeItems: "center", width: { xs: 28, sm: 34 }, height: 34, borderRadius: 1, bgcolor: "#eaf1ed", color: "primary.dark", fontSize: "0.75rem", fontWeight: 800 }}>{index + 1}</Box>
-          <Box sx={{ overflow: "hidden", borderRadius: 1 }}><StoryImage src={story.representativeArticle.mainImageUrl} variant="card" /></Box>
+          <Box sx={{ overflow: "hidden", borderRadius: 1 }}><StoryImage src={story.representativeArticle.mainImageUrl} variant="thumbnail" /></Box>
           <Box sx={{ minWidth: 0 }}>
             <Typography color="primary.dark" sx={{ fontSize: "0.75rem", fontWeight: 700 }}>{story.location?.name ?? "Ohne Ortsangabe"}</Typography>
             <Typography variant="h3" sx={{ my: 0.75, fontSize: "1.05rem" }}>{story.representativeArticle.title}</Typography>

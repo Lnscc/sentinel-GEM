@@ -27,6 +27,7 @@ describe("MapMarkers", () => {
     const { container } = render(<StoryMapMarker title="Ereignis" imageUrl={imageUrl} selected={false} onClick={onClick} />);
 
     expect(container.querySelector(".live-map-marker__placeholder")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Kein Bild verfügbar" })).toBeVisible();
     expect(container.querySelector("img")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Ereignis: Ereignis" }));
     expect(onClick).toHaveBeenCalledOnce();
@@ -43,6 +44,7 @@ describe("MapMarkers", () => {
 
     expect(image).not.toBeVisible();
     expect(container.querySelector(".live-map-marker__placeholder")).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Bild wird geladen" })).toBeNull();
     expect(onClick).toHaveBeenCalledOnce();
   });
 
@@ -67,7 +69,10 @@ describe("MapMarkers", () => {
     rerender(<StoryMapMarker {...props} imageUrl={updated} />);
 
     await waitFor(() => expect(container.querySelector("img")).toHaveAttribute("data-source", updated));
+    expect(screen.getByRole("img", { name: "Bild wird geladen" })).toBeVisible();
+    fireEvent.load(container.querySelector("img")!);
     expect(container.querySelector("img")).toBeVisible();
+    expect(container.querySelector(".live-map-marker__placeholder")).toBeNull();
   });
 
   it("lädt zuerst eine Cluster-Vorschau und ergänzt danach die beiden übrigen Karten", async () => {
@@ -78,9 +83,18 @@ describe("MapMarkers", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe(thumbnail);
     expect(container.querySelectorAll(".live-map-marker__image")).toHaveLength(3);
+    expect(screen.getAllByRole("img", { name: "Bild wird geladen" })).toHaveLength(3);
     await act(async () => { release(new Response(new Uint8Array([1]))); });
     await waitFor(() => expect(container.querySelectorAll("img")).toHaveLength(3));
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("beendet die Ladeanzeige auch bei einem HTTP-Fehler der Vorschau", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 502 }));
+    const { container } = render(<StoryMapMarker title="Ohne Vorschau" imageUrl={thumbnail} selected={false} onClick={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("img", { name: "Kein Bild verfügbar" })).toBeVisible());
+    expect(screen.queryByRole("img", { name: "Bild wird geladen" })).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
   });
 
   it("bricht einen unsichtbar gewordenen Bildabruf ab und ignoriert seine späte Antwort", async () => {

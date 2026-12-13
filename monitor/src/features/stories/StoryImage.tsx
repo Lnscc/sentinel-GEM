@@ -1,4 +1,5 @@
 import { Box } from "@mui/material";
+import ImagePreview from "../../shared/ImagePreview";
 
 function httpUrl(value: string | null | undefined) {
   if (!value) return undefined;
@@ -11,7 +12,7 @@ function httpUrl(value: string | null | undefined) {
   }
 }
 
-export default function StoryImage({ src, variant }: { src: string | null | undefined; variant: "card" | "detail" }) {
+export default function StoryImage({ src, variant }: { src: string | null | undefined; variant: "thumbnail" | "card" | "detail" }) {
   const url = httpUrl(src);
 
   return (
@@ -26,25 +27,7 @@ export default function StoryImage({ src, variant }: { src: string | null | unde
         ...(variant === "detail" ? { mt: 3, borderRadius: 1.5 } : {}),
       }}
     >
-      <Box
-        component="span"
-        className="story-image__placeholder"
-        aria-hidden="true"
-        sx={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "rgba(255,255,255,.8)", fontSize: 40 }}
-      >
-        ▧
-      </Box>
-      {url && (
-        <Box
-          key={url}
-          component="img"
-          src={url}
-          alt=""
-          loading="lazy"
-          onError={(event) => { event.currentTarget.hidden = true; }}
-          sx={{ position: "absolute", inset: 0, display: "block", width: "100%", height: "100%", objectFit: "cover", "&[hidden]": { display: "none" } }}
-        />
-      )}
+      <ImagePreview src={url} placeholderClassName="story-image__placeholder" compact={variant === "thumbnail"} lazy />
     </Box>
   );
 }
