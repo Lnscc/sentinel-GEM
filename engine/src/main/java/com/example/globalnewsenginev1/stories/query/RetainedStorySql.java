@@ -12,6 +12,12 @@ final class RetainedStorySql {
     static final String SELECTION_FROM = FROM;
     static final String PAGE_FROM = certifiedFrom(true,
             " AND stored.public_id IN (SELECT public_id FROM selected_page)");
+    static final String DETAIL_FROM = certifiedFrom(true, " AND stored.public_id = ?");
+
+    static String markersFrom(int count) {
+        String placeholders = String.join(",", java.util.Collections.nCopies(count, "?"));
+        return certifiedFrom(false, " AND stored.public_id IN (" + placeholders + ")");
+    }
 
     // Both branches use the retained COUNT types, so PostgreSQL can prune
     // unrequested article payload columns from page/count selection.
