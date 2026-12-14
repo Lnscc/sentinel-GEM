@@ -5,6 +5,8 @@ import com.example.globalnewsenginev1.stories.query.StoryCountry;
 import com.example.globalnewsenginev1.stories.query.StoryDetail;
 import com.example.globalnewsenginev1.stories.query.StoryLocation;
 import com.example.globalnewsenginev1.stories.query.StoryMapPosition;
+import com.example.globalnewsenginev1.stories.query.StoryMapPreview;
+import com.example.globalnewsenginev1.images.ThumbnailUrls;
 import com.example.globalnewsenginev1.stories.query.StoryMapMarker;
 import com.example.globalnewsenginev1.stories.query.StoryMember;
 import com.example.globalnewsenginev1.stories.query.StoryPage;
@@ -14,6 +16,7 @@ import com.example.globalnewsenginev1.stories.query.StorySummary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.h2.jdbcx.JdbcDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
@@ -24,12 +27,19 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 class StoryControllerTests {
+
+    private static JdbcTemplate jdbcFixture() {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:controller-" + System.nanoTime());
+        return new JdbcTemplate(source);
+    }
 
     private StubStoryQueryService queryService;
     private MockMvc mockMvc;
@@ -117,6 +127,46 @@ class StoryControllerTests {
                 .andExpect(jsonPath("$.offset").value(0))
                 .andExpect(jsonPath("$.limit").value(20))
                 .andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void serializesOnlyThePublicMapPreviewFieldsAndAnExplicitNullPreview() throws Exception {
+        UUID located = new UUID(1, 1);
+        UUID withoutPreview = new UUID(1, 2);
+        Instant from = Instant.parse("2026-09-01T10:00:00Z");
+        Instant to = Instant.parse("2026-09-01T11:00:00Z");
+        StoryArticle article = new StoryArticle(7, "https://example.org/story", "example.org", from,
+                "Headline", from, "https://example.org/image.jpg");
+        StoryLocation location = new StoryLocation("Berlin", "GM", "GM16", 52.52, 13.405,
+                "GDELT_EVENT_ACTION", 100, 2, 2);
+        String thumbnail = ThumbnailUrls.forArticle(article.id(), article.mainImageUrl());
+        queryService.page = new StoryPage(List.of(
+                new StorySummary(located, "ACTIVE", from, to, location, List.of(location), article, 2, 2,
+                        new StoryMapPreview(52.52, 13.405, thumbnail)),
+                new StorySummary(withoutPreview, "ACTIVE", from, to, location, List.of(location), article, 1, 1)),
+                0, 2, 2);
+
+        mockMvc.perform(get("/stories").param("limit", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.offset").value(0))
+                .andExpect(jsonPath("$.limit").value(2))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.stories[0].id").value(located.toString()))
+                .andExpect(jsonPath("$.stories[0].state").value("ACTIVE"))
+                .andExpect(jsonPath("$.stories[0].representativeArticle.id").value(7))
+                .andExpect(jsonPath("$.stories[0].representativeArticle.title").value("Headline"))
+                .andExpect(jsonPath("$.stories[0].representativeArticle.mainImageUrl").value(article.mainImageUrl()))
+                .andExpect(jsonPath("$.stories[0].memberCount").value(2))
+                .andExpect(jsonPath("$.stories[0].sourceCount").value(2))
+                .andExpect(jsonPath("$.stories[0].mapPreview.length()").value(3))
+                .andExpect(jsonPath("$.stories[0].mapPreview.latitude").value(52.52))
+                .andExpect(jsonPath("$.stories[0].mapPreview.longitude").value(13.405))
+                .andExpect(jsonPath("$.stories[0].mapPreview.imageUrl").value(thumbnail))
+                .andExpect(jsonPath("$.stories[1].id").value(withoutPreview.toString()))
+                .andExpect(jsonPath("$.stories[1].mapPreview").hasJsonPath())
+                .andExpect(jsonPath("$.stories[1].mapPreview").value(nullValue()))
+                .andExpect(jsonPath("$..representative_is_stored").doesNotExist())
+                .andExpect(jsonPath("$..representativeIsStored").doesNotExist());
     }
 
     @Test
@@ -222,7 +272,7 @@ class StoryControllerTests {
         private final Map<UUID, StoryDetail> details = new HashMap<>();
 
         StubStoryQueryService() {
-            super(new JdbcTemplate(), "unused");
+            super(jdbcFixture(), "unused");
         }
 
         @Override

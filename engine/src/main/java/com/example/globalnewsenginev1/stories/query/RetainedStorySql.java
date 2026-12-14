@@ -67,7 +67,8 @@ final class RetainedStorySql {
                      0 AS expired_member_count, read_bounds.cutoff AS retention_cutoff,
                      stored.representative_article_id, stored.representative_canonical_url,
                      stored.representative_domain, stored.representative_first_seen_at,
-                     stored.representative_title, stored.representative_published_at, stored.representative_main_image_url
+                     stored.representative_title, stored.representative_published_at, stored.representative_main_image_url,
+                     TRUE AS representative_is_stored
               FROM stories stored
               JOIN certified ON certified.id = stored.id
               CROSS JOIN read_bounds
@@ -166,7 +167,8 @@ final class RetainedStorySql {
                        %s END AS representative_published_at,
                      CASE WHEN representative.id = stored.representative_article_id
                        THEN stored.representative_main_image_url ELSE
-                       %s END AS representative_main_image_url
+                       %s END AS representative_main_image_url,
+                     representative.id = stored.representative_article_id AS representative_is_stored
               FROM (
                 WITH bounds AS (SELECT CAST(? AS TIMESTAMP WITH TIME ZONE) AS cutoff),
                 expired AS (

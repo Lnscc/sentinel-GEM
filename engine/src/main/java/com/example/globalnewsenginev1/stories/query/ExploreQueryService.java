@@ -7,8 +7,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -59,24 +57,38 @@ public class ExploreQueryService {
             """;
 
     private final JdbcTemplate jdbc;
+    private final PublicReadQueries reads;
     private final String visibleVersion;
     private final Clock clock;
     private final String storyFrom;
 
-    @Autowired
-    public ExploreQueryService(JdbcTemplate jdbc, @Value("${stories.visible-version}") String visibleVersion) {
+    public ExploreQueryService(JdbcTemplate jdbc, String visibleVersion) {
         this(jdbc, visibleVersion, Clock.systemUTC());
     }
 
+    @Autowired
+    public ExploreQueryService(JdbcTemplate jdbc, @Value("${stories.visible-version}") String visibleVersion,
+                               PublicReadQueries reads) {
+        this(jdbc, visibleVersion, Clock.systemUTC(), reads);
+    }
+
     ExploreQueryService(JdbcTemplate jdbc, String visibleVersion, Clock clock) {
-        this.jdbc = jdbc;
+        this(jdbc, visibleVersion, clock, new PublicReadQueries(jdbc));
+    }
+
+    private ExploreQueryService(JdbcTemplate jdbc, String visibleVersion, Clock clock, PublicReadQueries reads) {
+        this.reads = reads;
+        this.jdbc = reads.jdbc();
         this.visibleVersion = visibleVersion;
         this.clock = clock;
         this.storyFrom = StoryQueryService.isPostgres(jdbc) ? StoryQueryService.VISIBLE_STORY : RetainedStorySql.LEGACY_FROM;
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page<StoryResult> stories(String period, String query, String country, String domain, int page) {
+        return reads.read(() -> readStories(period, query, country, domain, page));
+    }
+
+    private Page<StoryResult> readStories(String period, String query, String country, String domain, int page) {
         validatePage(page);
         Bounds range = period(period);
         List<Object> parameters = new ArrayList<>(List.of(Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion));
@@ -97,8 +109,11 @@ public class ExploreQueryService {
                         rs.getString("location_name"), rs.getString("country_code")));
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Page<ArticleResult> articles(String period, String query, String country, String domain, int page) {
+        return reads.read(() -> readArticles(period, query, country, domain, page));
+    }
+
+    private Page<ArticleResult> readArticles(String period, String query, String country, String domain, int page) {
         validatePage(page);
         Bounds range = period(period);
         String source = text("domain", domain);
@@ -152,9 +167,9 @@ public class ExploreQueryService {
 
     public List<StoryCountry> countries(String view) {
         return switch (view) {
-            case "stories" -> jdbc.query(StoryQueryService.countriesSql(storyFrom),
-                    (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion);
-            case "articles" -> jdbc.query(ARTICLE_COUNTRIES, (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)));
+            case "stories" -> reads.read(() -> jdbc.query(StoryQueryService.countriesSql(storyFrom),
+                    (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD)), visibleVersion));
+            case "articles" -> reads.read(() -> jdbc.query(ARTICLE_COUNTRIES, (rs, row) -> country(rs.getString(1)), Timestamp.from(clock.instant().minus(RetentionWindow.PERIOD))));
             default -> throw new IllegalArgumentException("view must be stories or articles");
         };
     }

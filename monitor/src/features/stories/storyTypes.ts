@@ -7,6 +7,7 @@ export type Story = {
   representativeArticle: { domain: string; title: string; mainImageUrl: string | null };
   memberCount: number;
   sourceCount: number;
+  mapPreview?: { latitude: number; longitude: number; imageUrl: string | null } | null;
 };
 
 export type StoryLocation = {

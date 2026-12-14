@@ -134,6 +134,111 @@ describe("Globales Lagebild", () => {
     expect(screen.getAllByText(/2 Artikel · 2 Quellen/)).toHaveLength(2);
   });
 
+  it("entfernt alte Story-Vorschauen sofort beim Filterwechsel und ignoriert verspätete Positionen", async () => {
+    const early = { ...story, mapPreview: { latitude: 52.52, longitude: 13.405, imageUrl: thumbnail } };
+    const changed = { ...otherStory, mapPreview: { latitude: 48.85, longitude: 2.35, imageUrl: updatedThumbnail } };
+    let releaseList!: (response: Response) => void;
+    let releaseOldPositions!: (response: Response) => void;
+    let oldSignal: AbortSignal | undefined;
+    mockFetch((input) => new URL(String(input), "http://localhost").searchParams.get("country") === "FR"
+      ? new Promise((release) => { releaseList = release; }) : response({ stories: [early], total: 1 }), {
+      positions: (input, init) => new URL(String(input), "http://localhost").searchParams.get("country") === "FR"
+        ? new Promise<Response>(() => {})
+        : new Promise((release) => { releaseOldPositions = release; oldSignal = init?.signal as AbortSignal; }),
+    });
+    const user = userEvent.setup();
+    renderApp();
+    await screen.findByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" });
+    await waitFor(() => expect(releaseOldPositions).toBeDefined());
+    await user.click(screen.getByRole("combobox", { name: "Land" }));
+    await user.click(await screen.findByRole("option", { name: "Frankreich" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" })).not.toBeInTheDocument());
+    expect(oldSignal?.aborted).toBe(true);
+    await act(async () => { releaseList(await response({ stories: [changed], total: 1 })); });
+    await screen.findByRole("button", { name: "Ereignis: Ein anderes Ereignis" });
+    await act(async () => { releaseOldPositions(await response([{ id: story.id, latitude: 52.52, longitude: 13.405 }])); });
+    expect(screen.queryByRole("button", { name: "Ereignis: Ein wichtiges Ereignis" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ereignis: Ein anderes Ereignis" })).toBeInTheDocument();
+  });
+
+  it("entfernt alte Clusterbilder bei wiederverwendeter Cluster-ID und anderen Vollkarten-Leaf-IDs vor Metadatenfehlern", async () => {
+    mapLibre.state.queryFeatures = [{
+      type: "Feature", properties: { cluster: true, cluster_id: 7, point_count: 2, point_count_abbreviated: "2" },
+      geometry: { type: "Point", coordinates: [0, 0] },
+    }];
+    const early = [story, otherStory].map((value) => ({ ...value,
+      mapPreview: { latitude: 20, longitude: 0, imageUrl: thumbnail },
+    }));
+    let releasePositions!: (response: Response) => void;
+    let releaseMetadata!: (response: Response) => void;
+    mockFetch(() => response({ stories: early, total: 2 }), {
+      positions: () => new Promise((release) => { releasePositions = release; }),
+      markers: () => new Promise((release) => { releaseMetadata = release; }),
+    });
+    renderApp();
+    const previous = await screen.findByRole("button", { name: "Cluster mit 2 Ereignissen" });
+    await waitFor(() => expect(previous.querySelector("img")).not.toBeNull());
+    const image = previous.querySelector("img")!;
+    await act(async () => { releasePositions(await response([
+      { id: "new-a", latitude: 20, longitude: 0 }, { id: "new-b", latitude: 20, longitude: 0 },
+    ])); });
+    await waitFor(() => expect(releaseMetadata).toBeDefined());
+    expect(screen.queryByRole("button", { name: "Cluster mit 2 Ereignissen" })).not.toBeInTheDocument();
+    expect(image.isConnected).toBe(false);
+    await act(async () => { releaseMetadata(await response([], false)); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Die Kartenbilder konnten nicht geladen werden. HTTP 500");
+    expect(screen.queryByRole("button", { name: "Cluster mit 2 Ereignissen" })).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])("erhält gültige Vorschaubilder bei neuer Clusterzählung bis zu aktuellen Metadaten (Fehler: %s)", async (fail) => {
+    mapLibre.state.queryFeatures = [{
+      type: "Feature", properties: { cluster: true, cluster_id: 7, point_count: 2, point_count_abbreviated: "2" },
+      geometry: { type: "Point", coordinates: [0, 0] },
+    }];
+    const early = [story, otherStory].map((value) => ({ ...value,
+      mapPreview: { latitude: 20, longitude: 0, imageUrl: thumbnail },
+    }));
+    let releasePositions!: (response: Response) => void;
+    let releaseMetadata!: (response: Response) => void;
+    mockFetch(() => response({ stories: early, total: 2 }), {
+      positions: () => new Promise((release) => { releasePositions = release; }),
+      markers: (input) => new URL(String(input), "http://localhost").searchParams.get("ids") === "new-primary"
+        ? new Promise((release) => { releaseMetadata = release; })
+        : response(early.map((value) => ({ id: value.id, title: value.representativeArticle.title, imageUrl: thumbnail }))),
+    });
+    renderApp();
+    const previous = await screen.findByRole("button", { name: "Cluster mit 2 Ereignissen" });
+    await waitFor(() => expect(previous.querySelectorAll("img")).toHaveLength(2));
+    const image = previous.querySelector("img")!;
+    mapLibre.state.queryFeatures = [{
+      type: "Feature", properties: { cluster: true, cluster_id: 7, point_count: 3, point_count_abbreviated: "3" },
+      geometry: { type: "Point", coordinates: [0, 0] },
+    }];
+    await act(async () => { releasePositions(await response([
+      { id: "new-primary", latitude: 20, longitude: 0 },
+      { id: otherStory.id, latitude: 20, longitude: 0 }, { id: story.id, latitude: 20, longitude: 0 },
+    ])); });
+    await waitFor(() => expect(releaseMetadata).toBeDefined());
+    expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" })).toBe(previous);
+    expect(previous.querySelector("img")).toBe(image);
+    expect(screen.getByText("Kartenbilder werden aktualisiert …")).toBeInTheDocument();
+    // The old cluster_id belongs to the previous source and must never be expanded.
+    fireEvent.click(previous);
+    expect(mapLibre.getClusterExpansionZoom).not.toHaveBeenCalled();
+    await act(async () => { releaseMetadata(await response(fail ? [] : [
+      { id: "new-primary", title: "Aktueller Primärmarker", imageUrl: updatedThumbnail },
+    ], !fail)); });
+    if (fail) {
+      expect(await screen.findByRole("alert")).toHaveTextContent("Die Kartenbilder konnten nicht geladen werden. HTTP 500");
+      expect(previous.querySelector("img")).toBe(image);
+      expect(image.isConnected).toBe(true);
+    } else {
+      await screen.findByRole("button", { name: "Cluster mit 3 Ereignissen" });
+      expect(previous.isConnected).toBe(false);
+      await waitFor(() => expect(screen.queryByText("Kartenbilder werden aktualisiert …")).not.toBeInTheDocument());
+    }
+  });
+
   it("lädt Länder erst beim Öffnen des Filters, während Ereignisse bereits nutzbar sind", async () => {
     const fetchMock = mockFetch(() => response({ stories: [story], total: 1 }));
     const user = userEvent.setup();
@@ -698,7 +803,7 @@ describe("Globales Lagebild", () => {
     mapLibre.state.queryFeatures[0].properties.cluster_id = 8;
     await user.click(screen.getByRole("button", { name: "Aktualisieren" }));
     await waitFor(() => expect(metadataPending).toBe(true));
-    expect(cluster).toBeInTheDocument();
+    expect(cluster).not.toBeInTheDocument();
     if (timing === "vor dem Klick") {
       await user.click(cluster);
       expect(mapLibre.getClusterExpansionZoom).not.toHaveBeenCalled();
@@ -790,7 +895,7 @@ describe("Globales Lagebild", () => {
     const pending = new Promise<Response>((resolve) => { resolveFetch = resolve; });
     const fetchMock = mockFetch(() => pending);
     const view = renderApp();
-    expect(screen.getByRole("status")).toHaveTextContent("Kartenereignisse werden geladen");
+    expect(screen.getByRole("status")).toHaveTextContent("Vollständige Karte wird geladen");
     expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/map-positions"))).toBe(false);
     expect(mapLibre.addSource).not.toHaveBeenCalled();
     resolveFetch(await response({ stories: [], total: 0 }));

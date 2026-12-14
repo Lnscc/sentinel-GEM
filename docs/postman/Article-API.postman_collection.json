@@ -754,7 +754,7 @@
                   "  const expectedQuery = String(pm.collectionVariables.get('storyQuery')).toLowerCase();",
                   "  const [west, south, east, north] = pm.collectionVariables.get('storyBounds').split(',').map(Number);",
                   "  body.stories.forEach(story => {",
-                  "    pm.expect(story).to.have.all.keys('id', 'state', 'effectiveFrom', 'effectiveTo', 'location', 'locations', 'representativeArticle', 'memberCount', 'sourceCount');",
+                  "    pm.expect(story).to.have.all.keys('id', 'state', 'effectiveFrom', 'effectiveTo', 'location', 'locations', 'representativeArticle', 'memberCount', 'sourceCount', 'mapPreview');",
                   "    pm.expect(story.state).to.be.oneOf(['ACTIVE', 'CLOSED']);",
                   "    pm.expect(story.location).to.satisfy(value => value === null || typeof value === 'object');",
                   "    if (story.location !== null) {",
@@ -1671,7 +1671,27 @@
           "  pm.expect(encoding).to.be.oneOf(['identity', 'gzip']);",
           "  if (requested === 'identity' || requested === 'gzip;q=0') pm.expect(encoding).to.eql('identity');",
           "  if (encoding === 'gzip') pm.expect(pm.response.headers.get('Vary') || '').to.match(/(?:^|,)\\s*Accept-Encoding\\s*(?:,|$)/i);",
-          "});"
+          "});",
+          "if (pm.response.code === 200 && pm.request.url.path.join('/') === 'stories') {",
+          "  pm.test('Story map previews are nullable, valid and article-bound', () => {",
+          "    const page = pm.response.json();",
+          "    pm.expect(page.stories).to.be.an('array');",
+          "    page.stories.forEach(story => {",
+          "      pm.expect(story).to.have.property('mapPreview');",
+          "      const preview = story.mapPreview;",
+          "      if (preview === null) return;",
+          "      pm.expect(preview).to.have.all.keys('latitude', 'longitude', 'imageUrl');",
+          "      pm.expect(Number.isFinite(preview.latitude)).to.eql(true);",
+          "      pm.expect(Number.isFinite(preview.longitude)).to.eql(true);",
+          "      pm.expect(preview.latitude).to.be.within(-90, 90);",
+          "      pm.expect(preview.longitude).to.be.within(-180, 180);",
+          "      if (preview.imageUrl !== null) {",
+          "        pm.expect(preview.imageUrl).to.match(/^\\/api\\/articles\\/[1-9]\\d*\\/thumbnail\\?v=[a-f0-9]{64}$/);",
+          "        pm.expect(preview.imageUrl.split('/')[3]).to.eql(String(story.representativeArticle.id));",
+          "      }",
+          "    });",
+          "  });",
+          "}"
         ]
       }
     }
