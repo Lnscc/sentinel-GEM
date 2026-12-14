@@ -97,16 +97,50 @@ test("erhält dasselbe Bildelement bei identischer Vollantwort und erneuert Meta
   } finally { state.release(); }
 });
 
-test("entfernt ausgeschlossene Previewmarker vor gehaltenen oder fehlgeschlagenen Vollkarten-Metadaten", async ({ page }) => {
+for (const fail of [false, true]) {
+  test(`erhält gültige Vorschaubilder während anderer Vollkartencluster auf Metadaten wartet (Fehler: ${fail})`, async ({ page }) => {
+    let releaseMetadata!: () => void;
+    const metadataReady = new Promise<void>((resolve) => { releaseMetadata = resolve; });
+    // Keep the preview ID and coordinates, but make a different story the first cluster leaf.
+    const state = await fixtures(page, () => [second, first, third], { metadataReady, metadataFail: fail });
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      const marker = page.getByRole("button", { name: "Ereignis: Frühe Vorschau", exact: true });
+      await expect(marker.locator("img")).toHaveCSS("opacity", "1");
+      const original = await marker.locator("img").elementHandle();
+      state.release();
+      await expect.poll(() => state.metadata.length).toBe(1);
+      await expect(marker).toBeVisible();
+      expect(await original!.evaluate((image) => image.isConnected)).toBe(true);
+      await expect(page.getByText("Kartenbilder werden aktualisiert …", { exact: true })).toBeVisible();
+      releaseMetadata();
+      if (fail) {
+        await expect(page.getByRole("alert")).toContainText("Die Kartenbilder konnten nicht geladen werden. HTTP 500");
+        await expect(marker.locator("img")).toHaveCSS("opacity", "1");
+        expect(await original!.evaluate((image) => image.isConnected)).toBe(true);
+      } else {
+        const cluster = page.getByRole("button", { name: "Cluster mit 3 Ereignissen", exact: true });
+        await expect(cluster.locator("img")).toHaveCount(3);
+        for (const image of await cluster.locator("img").all()) await expect(image).toHaveCSS("opacity", "1");
+        await expect(marker).toHaveCount(0);
+        await expect(page.getByText("Kartenbilder werden aktualisiert …", { exact: true })).toHaveCount(0);
+      }
+    } finally { state.release(); releaseMetadata(); }
+  });
+}
+
+for (const moved of [false, true]) {
+test(`entfernt ${moved ? "verschobene" : "ausgeschlossene"} Previewmarker vor gehaltenen oder fehlgeschlagenen Vollkarten-Metadaten`, async ({ page }) => {
   let releaseMetadata!: () => void;
   const metadataReady = new Promise<void>((resolve) => { releaseMetadata = resolve; });
-  const state = await fixtures(page, () => [second], { metadataReady, metadataFail: true });
+  const replacement = moved ? { ...first, longitude: 10 } : second;
+  const state = await fixtures(page, () => [replacement], { metadataReady, metadataFail: true });
   try {
     await page.goto("/", { waitUntil: "domcontentloaded" });
     const obsolete = page.getByRole("button", { name: "Ereignis: Frühe Vorschau", exact: true });
     await expect(obsolete.locator("img")).toHaveCSS("opacity", "1");
     state.release();
-    await expect.poll(() => state.metadata).toEqual([[second.id]]);
+    await expect.poll(() => state.metadata).toEqual([[replacement.id]]);
     await expect(obsolete).toHaveCount(0);
     await expect(page.getByText("Vollständige Karte wird geladen …", { exact: true })).toHaveCount(0);
     expect(state.images).toEqual([thumbnail(1)]);
@@ -116,6 +150,7 @@ test("entfernt ausgeschlossene Previewmarker vor gehaltenen oder fehlgeschlagene
     await expect(page.getByRole("heading", { name: "Frühe Vorschau", exact: true })).toBeVisible();
   } finally { state.release(); releaseMetadata(); }
 });
+}
 
 for (const fail of [false, true]) {
   test(`entfernt die Vorschau bei einer ${fail ? "fehlgeschlagenen" : "erfolgreich leeren"} Vollantwort`, async ({ page }) => {

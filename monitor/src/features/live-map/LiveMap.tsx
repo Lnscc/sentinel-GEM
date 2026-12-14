@@ -24,7 +24,14 @@ function hasValidLocation(position: StoryMapPosition) {
 }
 
 type MarkerLoader = ReturnType<typeof createMapMarkerLoader>;
-type RenderedMarker = { marker: Marker; root: Root; identity: string; signature: string; clusterId?: number; loader: MarkerLoader };
+type RenderedMarker = { marker: Marker; root: Root; identity: string; signature: string; clusterId?: number; loader: MarkerLoader; members: { id: string; coordinates: [number, number] }[] };
+
+function remainsLocated(marker: RenderedMarker, coordinates: Map<string, [number, number]>) {
+  return marker.members.every((member) => {
+    const current = coordinates.get(member.id);
+    return current?.[0] === member.coordinates[0] && current[1] === member.coordinates[1];
+  });
+}
 
 function createMarker(content: ReactNode, coordinates: [number, number], anchor?: "bottom") {
   const element = document.createElement("div");
@@ -61,6 +68,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
   const globalCamera = useRef<string | undefined>(undefined);
   const resetting = useRef(false);
   const markersRef = useRef<RenderedMarker[]>([]);
+  const removeRenderedMarkersRef = useRef(removeMarkers);
   const renderVersion = useRef(0);
   const awaitingSource = useRef(true);
   const markerLoader = useRef<MarkerLoader | null>(null);
@@ -68,6 +76,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const [markerError, setMarkerError] = useState<string>();
+  const [markersLoading, setMarkersLoading] = useState(false);
   const dataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>({ type: "FeatureCollection", features: [] });
   const locatedPositions = useMemo(() => positions.filter(hasValidLocation), [positions]);
   const storyCoordinates = useMemo(() => new Map(locatedPositions.map(
@@ -102,6 +111,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
       markers.forEach(({ marker }) => visibility.unobserve(marker.getElement()));
       removeMarkers(markers);
     };
+    removeRenderedMarkersRef.current = removeRenderedMarkers;
     const initialCamera = cameraPosition(map);
     globalCamera.current = initialBounds ? undefined : cameraPosition(map);
     map.addControl(new NavigationControl({ showCompass: false }), "top-right");
@@ -177,7 +187,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
           if (version !== renderVersion.current) return;
           const details = loader.cache;
           const previous = new Map(markersRef.current.map((marker) => [marker.identity, marker]));
-          const markerFor = (content: ReactNode, coordinates: [number, number], identity: string, signature: string, clusterId?: number) => {
+          const markerFor = (content: ReactNode, coordinates: [number, number], identity: string, signature: string, ids: string[], clusterId?: number) => {
             const existing = previous.get(identity);
             if (existing) {
               if (existing.signature !== signature || existing.loader !== loader || existing.clusterId !== clusterId) {
@@ -189,7 +199,8 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
               return existing;
             }
             const anchor = clusterId === undefined ? "bottom" : undefined;
-            const marker = { ...createMarker(content, coordinates, anchor), identity, signature, clusterId, loader };
+            const members = ids.map((id) => ({ id, coordinates: storyCoordinatesRef.current.get(id)! }));
+            const marker = { ...createMarker(content, coordinates, anchor), identity, signature, clusterId, loader, members };
             created.push(marker);
             return marker;
           };
@@ -217,6 +228,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
                 coordinates,
                 identity,
                 JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated, imageUrls]),
+                ids,
                 clusterId,
               );
             }
@@ -228,9 +240,16 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
               coordinates,
               identity,
               JSON.stringify(["story", coordinates, detail, selected]),
+              ids,
             );
           });
-          const rendered = new Set(next.filter((marker): marker is RenderedMarker => marker !== null));
+          // A different full-map cluster can still contain the same valid preview stories.
+          // Keep that one existing presentation until a primary response (including []) is ready.
+          const waitingForPrimary = entries.length > 0 && !entries.some(({ ids }) => details.has(ids[0]));
+          const rendered = new Set(waitingForPrimary
+            ? markersRef.current.filter((marker) => next.includes(marker)
+              || (marker.loader !== loader && marker.loader.seeded && remainsLocated(marker, storyCoordinatesRef.current)))
+            : next.filter((marker): marker is RenderedMarker => marker !== null));
           for (const entry of created) {
             entry.marker.addTo(map);
             visibility.observe(entry.marker.getElement());
@@ -242,12 +261,13 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
         const primary = entries.map(({ ids }) => ids[0]);
         const additional = entries.flatMap(({ ids }) => ids.slice(1));
         const missing = primary.filter((id) => !loader.cache.has(id));
-        // Remove obsolete identities before metadata can block or fail; retain valid markers while refreshing.
+        setMarkersLoading(missing.length > 0);
         renderLoaded();
         // Every visible cluster can start its first actual picture before extra preview metadata.
         await loader.load(missing, renderLoaded);
         if (version !== renderVersion.current) return;
         renderLoaded();
+        setMarkersLoading(false);
         await loader.load(additional, renderLoaded);
         if (version !== renderVersion.current) return;
         renderLoaded();
@@ -255,6 +275,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
       } catch (reason: unknown) {
         removeRenderedMarkers(created);
         if (version === renderVersion.current) {
+          setMarkersLoading(false);
           lastQuery = undefined;
           setMarkerError(reason instanceof Error ? reason.message : "Unbekannter Fehler");
         }
@@ -308,11 +329,16 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
     // Map events must see committed positions and their matching loader generation.
     dataRef.current = data;
     storyCoordinatesRef.current = storyCoordinates;
+    // Validate against authoritative positions immediately, before asynchronous worker/metadata work.
+    const removed = markersRef.current.filter((marker) => !remainsLocated(marker, storyCoordinates));
+    removeRenderedMarkersRef.current(removed);
+    markersRef.current = markersRef.current.filter((marker) => !removed.includes(marker));
     renderVersion.current++;
     awaitingSource.current = true;
     markerLoader.current?.abort();
     markerLoader.current = createMapMarkerLoader(initialMarkers);
     setMarkerError(undefined);
+    setMarkersLoading(data.features.length > 0 && !initialMarkers);
     (mapRef.current?.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(dataRef.current);
     if (!dataRef.current.features.length) queueMicrotask(() => void renderMarkersRef.current?.());
   }, [data, storyCoordinates, initialMarkers]);
@@ -321,6 +347,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
 
   return <>
     <Box ref={container} style={{ position: "absolute", inset: 0 }} sx={{ fontFamily: "inherit", "@media (pointer:coarse)": { "& .maplibregl-ctrl-group button": { width: 44, height: 44 } } }} />
+    {markersLoading && <Box role="status" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }}>Kartenbilder werden aktualisiert …</Box>}
     {markerError && <Alert severity="error" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenbilder konnten nicht geladen werden. {markerError}</Alert>}
   </>;
 }

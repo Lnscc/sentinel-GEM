@@ -190,6 +190,55 @@ describe("Globales Lagebild", () => {
     expect(screen.queryByRole("button", { name: "Cluster mit 2 Ereignissen" })).not.toBeInTheDocument();
   });
 
+  it.each([false, true])("erhält gültige Vorschaubilder bei neuer Clusterzählung bis zu aktuellen Metadaten (Fehler: %s)", async (fail) => {
+    mapLibre.state.queryFeatures = [{
+      type: "Feature", properties: { cluster: true, cluster_id: 7, point_count: 2, point_count_abbreviated: "2" },
+      geometry: { type: "Point", coordinates: [0, 0] },
+    }];
+    const early = [story, otherStory].map((value) => ({ ...value,
+      mapPreview: { latitude: 20, longitude: 0, imageUrl: thumbnail },
+    }));
+    let releasePositions!: (response: Response) => void;
+    let releaseMetadata!: (response: Response) => void;
+    mockFetch(() => response({ stories: early, total: 2 }), {
+      positions: () => new Promise((release) => { releasePositions = release; }),
+      markers: (input) => new URL(String(input), "http://localhost").searchParams.get("ids") === "new-primary"
+        ? new Promise((release) => { releaseMetadata = release; })
+        : response(early.map((value) => ({ id: value.id, title: value.representativeArticle.title, imageUrl: thumbnail }))),
+    });
+    renderApp();
+    const previous = await screen.findByRole("button", { name: "Cluster mit 2 Ereignissen" });
+    await waitFor(() => expect(previous.querySelectorAll("img")).toHaveLength(2));
+    const image = previous.querySelector("img")!;
+    mapLibre.state.queryFeatures = [{
+      type: "Feature", properties: { cluster: true, cluster_id: 7, point_count: 3, point_count_abbreviated: "3" },
+      geometry: { type: "Point", coordinates: [0, 0] },
+    }];
+    await act(async () => { releasePositions(await response([
+      { id: "new-primary", latitude: 20, longitude: 0 },
+      { id: otherStory.id, latitude: 20, longitude: 0 }, { id: story.id, latitude: 20, longitude: 0 },
+    ])); });
+    await waitFor(() => expect(releaseMetadata).toBeDefined());
+    expect(screen.getByRole("button", { name: "Cluster mit 2 Ereignissen" })).toBe(previous);
+    expect(previous.querySelector("img")).toBe(image);
+    expect(screen.getByText("Kartenbilder werden aktualisiert …")).toBeInTheDocument();
+    // The old cluster_id belongs to the previous source and must never be expanded.
+    fireEvent.click(previous);
+    expect(mapLibre.getClusterExpansionZoom).not.toHaveBeenCalled();
+    await act(async () => { releaseMetadata(await response(fail ? [] : [
+      { id: "new-primary", title: "Aktueller Primärmarker", imageUrl: updatedThumbnail },
+    ], !fail)); });
+    if (fail) {
+      expect(await screen.findByRole("alert")).toHaveTextContent("Die Kartenbilder konnten nicht geladen werden. HTTP 500");
+      expect(previous.querySelector("img")).toBe(image);
+      expect(image.isConnected).toBe(true);
+    } else {
+      await screen.findByRole("button", { name: "Cluster mit 3 Ereignissen" });
+      expect(previous.isConnected).toBe(false);
+      await waitFor(() => expect(screen.queryByText("Kartenbilder werden aktualisiert …")).not.toBeInTheDocument());
+    }
+  });
+
   it("lädt Länder erst beim Öffnen des Filters, während Ereignisse bereits nutzbar sind", async () => {
     const fetchMock = mockFetch(() => response({ stories: [story], total: 1 }));
     const user = userEvent.setup();

@@ -23,6 +23,7 @@ export default function StoryOverview() {
   const listRef = useRef<HTMLDivElement>(null);
   const returnPosition = useRef<{ top: number; listTop: number; id: string } | undefined>(undefined);
   const mapPreload = useRef<AbortController | undefined>(undefined);
+  const [mapPrepared, setMapPrepared] = useState(false);
   const listHeadersReceived = useRef(false);
   const prioritizeStories = useCallback(() => {
     listHeadersReceived.current = true;
@@ -38,7 +39,11 @@ export default function StoryOverview() {
     const preload = () => {
       // Stop speculation at the response headers so the Story body owns the bandwidth.
       void fetch(href, { priority: "low", signal: controller.signal })
-        .then((response) => response.arrayBuffer()).catch(() => undefined);
+        .then(async (response) => {
+          if (!response.ok) return;
+          await response.arrayBuffer();
+          if (!controller.signal.aborted && !listHeadersReceived.current) setMapPrepared(true);
+        }).catch(() => undefined);
     };
     if (typeof window.requestIdleCallback === "function") {
       const idle = window.requestIdleCallback(preload);
@@ -110,7 +115,7 @@ export default function StoryOverview() {
 
       <Paper component="section" aria-label="Globales Lagebild" variant="outlined" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minHeight: 0, overflow: "hidden", borderRadius: 2.5, boxShadow: "0 16px 40px rgba(20,45,34,.09)", "@media (min-width:800px) and (min-height:600px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 360px)", flex: 1 } }}>
         <Box component="section" aria-label="Weltkarte" sx={{ position: "relative", minWidth: 0, height: "clamp(280px, 50svh, 480px)", bgcolor: "#dbeae3", "@media (min-width:800px) and (min-height:600px)": { height: "auto", minHeight: 0 } }}>
-          {mapEnabled && <Suspense fallback={<Box role="status" sx={{ p: 2 }}>Karte wird vorbereitet …</Box>}>
+          {(mapPrepared || mapEnabled) && <Suspense fallback={<Box role="status" sx={{ p: 2 }}>Karte wird vorbereitet …</Box>}>
             <LiveMap positions={mapData.positions} initialMarkers={mapData.isPreview ? previews : undefined} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
           </Suspense>}
           {mapData.isLoading && <Box sx={{ position: "absolute", top: 16, left: 16, right: 64, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }} role="status">Vollständige Karte wird geladen …</Box>}

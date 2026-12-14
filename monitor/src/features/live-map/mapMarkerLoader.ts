@@ -12,6 +12,7 @@ export default function createMapMarkerLoader(initial: StoryMapMarkerData[] = []
 
   return {
     cache,
+    seeded: initial.length > 0,
     abort: () => { aborted = true; new Set(pending.values()).forEach(cancel); },
     retain(ids: string[]) {
       const needed = new Set(ids);

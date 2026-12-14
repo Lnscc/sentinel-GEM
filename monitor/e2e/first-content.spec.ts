@@ -74,6 +74,39 @@ for (const idleCallback of [true, false]) {
   });
 }
 
+test("initialisiert Worker und Style nach vollständigem Modul-Prefetch während die Liste noch wartet", async ({ page }) => {
+  let releaseStories!: () => void;
+  const storiesReady = new Promise<void>((resolve) => { releaseStories = resolve; });
+  let positions = 0;
+  let styles = 0;
+  let metadata = 0;
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (route) => {
+    styles++;
+    return route.fulfill({ json: { version: 8, sources: {}, layers: [] } });
+  });
+  await page.route("**/api/stories**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/map-positions")) { positions++; return route.fulfill({ json: [] }); }
+    if (url.pathname.endsWith("/map-markers")) { metadata++; return route.fulfill({ json: [] }); }
+    if (url.pathname.endsWith("/countries")) return route.fulfill({ json: [] });
+    await storiesReady;
+    return route.fulfill({ json: firstPage });
+  });
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.getByLabel("Interaktive Weltkarte der aktuellen Ereignisse")).toBeVisible();
+    await expect.poll(() => styles).toBe(1);
+    await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toHaveCount(0);
+    expect(positions).toBe(0);
+    expect(metadata).toBe(0);
+    releaseStories();
+    await expect(page.getByRole("heading", { name: "Erstes nutzbares Ereignis" })).toBeVisible();
+    await expect.poll(() => positions).toBe(1);
+    expect(styles).toBe(1);
+    expect(metadata).toBe(0);
+  } finally { releaseStories(); }
+});
+
 test("erhält Ereignisse und Navigation auch wenn das Vorladen der Karte fehlschlägt", async ({ page }) => {
   let releaseStories!: () => void;
   const storiesReady = new Promise<void>((resolve) => { releaseStories = resolve; });

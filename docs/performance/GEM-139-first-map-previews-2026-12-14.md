@@ -18,8 +18,13 @@ erhaelt keine Preview. Das Thumbnail ist dieselbe artikelgebundene URL wie bei
 
 Nach der Story-Antwort kann der Client diese ersten Positionen samt Metadaten
 anzeigen, waehrend die unveraenderte vollstaendige Kartenanfrage laeuft. Die
-Ladeanzeige bleibt sichtbar. Eine vollstaendige leere Antwort oder ein Fehler
-beendet die Vorschauphase; sie darf kein fehlendes Endergebnis verdecken.
+Ladeanzeige bleibt sichtbar. Eine vollstaendige leere Positionsantwort oder ein
+Fehler der Positionsanfrage beendet die Vorschauphase. Beim spaeteren
+Metadatenwechsel bleiben nur bereits gezeigte Bootstrap-Marker mit exakt
+weiterhin vorhandenen IDs und Koordinaten erhalten, bis die neue primaere
+Metadatenantwort bereit ist. Geaenderte Cluster allein leeren die Karte nicht.
+Lade- beziehungsweise Fehleranzeige kennzeichnen diesen Uebergang; eine
+Teilvorschau wird nicht als fertiges Endergebnis ausgegeben.
 Globale Positionsmenge, Filter, exakte Gesamtzahlen und Seiteninhalt bleiben
 erhalten. Der erste kleine Ausschnitt ist ausdruecklich noch keine fertige Karte.
 
@@ -27,6 +32,15 @@ Die Seeds gelten fuer diese Vorschauphase. Vollstaendige Antworten und Refresh
 verwenden wieder den normalen Metadatenpfad; Filterwechsel duerfen keine Seeds
 des alten Bereichs anzeigen. Marker-/Bildelemente werden bei gleicher Identitaet
 und URL weiterverwendet. Drei Vorschauen pro Cluster bleiben erhalten.
+
+Nach einem erfolgreich vollstaendig gelesenen Kartenmodul-Vorabruf kann die
+leere Karte bereits waehrend der Listenwartezeit initialisieren. Der Schalter
+fuer die Positions-API bleibt davon getrennt: Vor dem Story-Ergebnis startet
+keine zusaetzliche Positions-/Metadatenabfrage. Unvollstaendiger Vorabruf wird
+weiter bei Story-Responseheadern abgebrochen; Detailstart, Datensparmodus und
+Fehlerfallback behalten ihren bisherigen Schutz. Worker-/Style-Netzverkehr und
+Main-Thread-Initialisierung koennen jetzt in das Wartefenster fallen; ein
+neuer Slow-Link-Vergleich muss moegliche Story-Konkurrenz gesondert beurteilen.
 
 Der Client vertraegt Antworten aelterer Server ohne das optionale Feld. Neue
 Server liefern das nullable Feld immer mit. Postman prueft den additiven Vertrag,
