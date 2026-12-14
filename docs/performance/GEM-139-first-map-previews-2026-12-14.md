@@ -73,3 +73,37 @@ Abnahmeschritte. Die lokale Vor-Korrektur-Serie zeigt nur die Frontendwirkung;
 Backendgeschwindigkeit wird darin weder simuliert verbessert noch daraus
 abgeleitet. Zwei Sekunden bei 95 Prozent bleiben das vorgeschlagene, noch
 zu validierende Ziel und keine nachtraeglich erfundene Ticketpflicht.
+
+## Abgeschlossener Liefervergleich, 14. Dezember
+
+160 gepaarte Navigationen (20 je Version/Geraet/Cachezustand) vergleichen
+Baseline `310b871` mit Frontendbaum `c0775a9` bei 1 Mbps und 100 ms.
+Historische statische Assets laufen tatsaechlich ueber H1/identity, aktuelle
+ueber H2/gzip; API-Fixtures und Antwortwartezeiten bleiben gleich.
+Nearest-rank-p95, Sekunden, Desktop/Mobil:
+
+| Phase | Historisch | Aktuell |
+|---|---:|---:|
+| Story kalt | 16,995 / 17,059 | 3,501 / 3,503 |
+| Story warm | 2,390 / 2,384 | 1,803 / 1,808 |
+| Kartenbild kalt | 21,810 / 21,823 | 8,051 / 7,985 |
+| Kartenbild warm | 4,035 / 3,960 | 1,935 / 1,946 |
+
+Alle primaeren Werte beobachtet, keine Navigations-/JavaScriptfehler,
+640/640 API-Antworten 200. Native warme Cachetreffer und unveraenderte Asset-
+und Harnesshashes sind belegt. Je 20 Werte ergeben einen empirischen p95,
+keinen Populations-p95. Dies ist ein gemeinsamer Frontend-/Lieferpfadgewinn
+unter festem Stressprofil, weder ein isolierter H2-/SQL-Effekt noch ein
+Produktions-SLO. Der getrennte unbegrenzte Pilot zeigt teils leicht spaetere
+Kartenbilder und wird nicht in diese Quantile gemischt.
+
+Alle 80 aktuellen Faelle enthalten beim Vollkartenwechsel ein kurzes Intervall
+ohne dekodiertes Kartenbild (Median 125 ms, p95 169 ms, Maximum 176 ms), keines
+bleibt offen; Markerrahmen/Platzhalter wurden damit nicht als leer nachgewiesen.
+Nicht alle nachrangigen Bilder waren am Beobachtungsende fertig; absichtliche
+Fixture-502 und offene Bildrequests erlauben keinen fairen Fehlerratenvergleich.
+Produktionsabnahme und echte Bildtransportpruefung bleiben gesondert.
+Rohdaten, Hashes, Screenshots und Grenzen liegen im Hauptcheckout unter
+`target/gem139-final-2026-12-14/acceptance-delivery-main-report.md` und den
+gleichnamigen Summary-/Raw-Artefakten. Negative und ungueltige Piloten bleiben
+als solche erhalten.

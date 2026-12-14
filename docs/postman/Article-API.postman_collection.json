@@ -754,7 +754,7 @@
                   "  const expectedQuery = String(pm.collectionVariables.get('storyQuery')).toLowerCase();",
                   "  const [west, south, east, north] = pm.collectionVariables.get('storyBounds').split(',').map(Number);",
                   "  body.stories.forEach(story => {",
-                  "    pm.expect(story).to.have.all.keys('id', 'state', 'effectiveFrom', 'effectiveTo', 'location', 'locations', 'representativeArticle', 'memberCount', 'sourceCount');",
+                  "    pm.expect(story).to.have.all.keys('id', 'state', 'effectiveFrom', 'effectiveTo', 'location', 'locations', 'representativeArticle', 'memberCount', 'sourceCount', 'mapPreview');",
                   "    pm.expect(story.state).to.be.oneOf(['ACTIVE', 'CLOSED']);",
                   "    pm.expect(story.location).to.satisfy(value => value === null || typeof value === 'object');",
                   "    if (story.location !== null) {",
