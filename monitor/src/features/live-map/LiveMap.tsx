@@ -46,7 +46,7 @@ function removeMarkers(markers: RenderedMarker[]) {
 }
 
 export type MapBounds = { west: number; south: number; east: number; north: number };
-type Props = { positions: StoryMapPosition[]; initialMarkers?: StoryMapMarkerData[]; selectedId?: string; initialBounds?: MapBounds; worldViewReset: number; onSelect: (id: string) => void; onBoundsChange: (bounds: MapBounds) => void };
+type Props = { positions: StoryMapPosition[]; initialMarkers?: StoryMapMarkerData[]; selectedId?: string; initialBounds?: MapBounds; worldViewReset: number; onSelect: (id: string) => void; onBoundsChange: (bounds: MapBounds) => void; onInitializationSettled?: () => void };
 
 function cameraPosition(map: MapLibreMap) {
   const center = map.getCenter();
@@ -62,7 +62,7 @@ function normalizeBounds(bounds: MapBounds): MapBounds {
   return { ...bounds, west: normalizeLongitude(bounds.west), east: normalizeLongitude(bounds.east) };
 }
 
-export default function LiveMap({ positions, initialMarkers, selectedId, initialBounds, worldViewReset, onSelect, onBoundsChange }: Props) {
+export default function LiveMap({ positions, initialMarkers, selectedId, initialBounds, worldViewReset, onSelect, onBoundsChange, onInitializationSettled }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap>(null);
   const globalCamera = useRef<string | undefined>(undefined);
@@ -77,6 +77,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
   selectedIdRef.current = selectedId;
   const [markerError, setMarkerError] = useState<string>();
   const [markersLoading, setMarkersLoading] = useState(false);
+  const [initializationError, setInitializationError] = useState<string>();
   const dataRef = useRef<GeoJSON.FeatureCollection<GeoJSON.Point>>({ type: "FeatureCollection", features: [] });
   const locatedPositions = useMemo(() => positions.filter(hasValidLocation), [positions]);
   const storyCoordinates = useMemo(() => new Map(locatedPositions.map(
@@ -94,14 +95,27 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
 
   useEffect(() => {
     if (!container.current) return;
-    const map = new MapLibreMap({
+    let map: MapLibreMap;
+    try { map = new MapLibreMap({
       container: container.current,
       style: import.meta.env.VITE_MAP_STYLE_URL || "https://tiles.openfreemap.org/styles/liberty",
       center: [0, 20],
       zoom: 1.2,
       minZoom: 1,
       bounds: initialBounds ? [[initialBounds.west, initialBounds.south], [initialBounds.east, initialBounds.north]] : undefined,
-    });
+    }); } catch (reason: unknown) {
+      setInitializationError(reason instanceof Error ? reason.message : "Unbekannter Fehler");
+      onInitializationSettled?.();
+      return () => markerLoader.current?.abort();
+    }
+    let initializationSettled = false;
+    const finishInitialization = (error?: { message: string }) => {
+      if (initializationSettled) return;
+      initializationSettled = true;
+      if (error) setInitializationError(error.message);
+      onInitializationSettled?.();
+    };
+    map.on("error", (event) => finishInitialization(event.error));
     mapRef.current = map;
     awaitingSource.current = true;
     const visibility = new IntersectionObserver((entries) => {
@@ -135,16 +149,18 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
       const source = map.getSource(SOURCE) as GeoJSONSource | undefined;
       const loader = markerLoader.current;
       if (!source || !loader) return;
+      if (awaitingSource.current) {
+        if (!map.isSourceLoaded(SOURCE)) return;
+        awaitingSource.current = false;
+      }
+      // A loaded clustered source confirms worker/style readiness, including the empty early mount.
+      finishInitialization();
       if (!dataRef.current.features.length) {
         removeRenderedMarkers(markersRef.current);
         markersRef.current = [];
         lastQuery = undefined;
         clusterLeaves.clear();
         return;
-      }
-      if (awaitingSource.current) {
-        if (!map.isSourceLoaded(SOURCE)) return;
-        awaitingSource.current = false;
       }
       const { clientWidth, clientHeight } = map.getCanvas();
       const { lng: centerLongitude } = map.getCenter();
@@ -313,7 +329,7 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
       mapRef.current = null;
       map.remove();
     };
-  }, [onBoundsChange, onSelect]);
+  }, [onBoundsChange, onSelect, onInitializationSettled]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -349,5 +365,6 @@ export default function LiveMap({ positions, initialMarkers, selectedId, initial
     <Box ref={container} style={{ position: "absolute", inset: 0 }} sx={{ fontFamily: "inherit", "@media (pointer:coarse)": { "& .maplibregl-ctrl-group button": { width: 44, height: 44 } } }} />
     {markersLoading && <Box role="status" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }}>Kartenbilder werden aktualisiert …</Box>}
     {markerError && <Alert severity="error" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenbilder konnten nicht geladen werden. {markerError}</Alert>}
+    {initializationError && <Alert severity="error" sx={{ position: "absolute", bottom: 16, left: 16, right: 56, zIndex: 2 }}>Die Karte konnte nicht vorbereitet werden. {initializationError}</Alert>}
   </>;
 }

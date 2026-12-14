@@ -42,6 +42,14 @@ Fehlerfallback behalten ihren bisherigen Schutz. Worker-/Style-Netzverkehr und
 Main-Thread-Initialisierung koennen jetzt in das Wartefenster fallen; ein
 neuer Slow-Link-Vergleich muss moegliche Story-Konkurrenz gesondert beurteilen.
 
+Sind gueltige Vorschauen vorhanden, beginnt der grosse vollstaendige
+Positionsabruf erst nach der ersten Source-/Worker-Bereitschaft der Karte.
+Die Vorschauen koennen davor bereits als Renderer-Eingabe dienen. Dadurch
+konkurriert die Vollantwort nicht mit den fuer das erste Bild benoetigten
+Modul-/Workerdateien. Ohne Vorschauen bleibt der bisherige sofortige Abruf
+nach dem Story-Ergebnis erhalten. Modul-, Style- und WebGL-Fehler beenden die
+Initialisierungsphase sichtbar; Filter und Refresh erhalten keine neue Sperre.
+
 Der Client vertraegt Antworten aelterer Server ohne das optionale Feld. Neue
 Server liefern das nullable Feld immer mit. Postman prueft den additiven Vertrag,
 Koordinatengrenzen und die Bindung der Thumbnail-URL an die Artikelidentitaet.

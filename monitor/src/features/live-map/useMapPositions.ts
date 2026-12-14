@@ -41,7 +41,7 @@ export default function useMapPositions(filters: StoryFilterValues, refreshKey: 
     return () => controller.abort();
   }, [country, debouncedQuery, enabled, filters.hours, query, refreshKey, scope]);
 
-  const isPreview = enabled && snapshot?.scope !== scope && failure?.scope !== scope && previews.length > 0;
+  const isPreview = snapshot?.scope !== scope && failure?.scope !== scope && previews.length > 0;
   return {
     positions: snapshot?.scope === scope ? snapshot.positions : isPreview ? previews : EMPTY_POSITIONS,
     isPreview,

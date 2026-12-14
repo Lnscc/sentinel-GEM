@@ -9,9 +9,12 @@ import { readLagebildUrl } from "./lagebildUrlState";
 import useLagebildUrlSync from "./useLagebildUrlSync";
 import useStories from "./useStories";
 
-const LiveMap = lazy(() => import("../live-map/LiveMap").catch(() => ({
-  default: () => <Alert severity="error">Die Karte konnte nicht geladen werden. Die Ereignisliste bleibt verfügbar.</Alert>,
-})));
+function MapUnavailable({ onInitializationSettled }: { onInitializationSettled?: () => void }) {
+  useEffect(() => { onInitializationSettled?.(); }, [onInitializationSettled]);
+  return <Alert severity="error">Die Karte konnte nicht geladen werden. Die Ereignisliste bleibt verfügbar.</Alert>;
+}
+
+const LiveMap = lazy(() => import("../live-map/LiveMap").catch(() => ({ default: MapUnavailable })));
 
 export default function StoryOverview() {
   const [initialUrlState] = useState(() => readLagebildUrl(window.location.search));
@@ -24,6 +27,8 @@ export default function StoryOverview() {
   const returnPosition = useRef<{ top: number; listTop: number; id: string } | undefined>(undefined);
   const mapPreload = useRef<AbortController | undefined>(undefined);
   const [mapPrepared, setMapPrepared] = useState(false);
+  const [mapInitializationSettled, setMapInitializationSettled] = useState(false);
+  const finishMapInitialization = useCallback(() => setMapInitializationSettled(true), []);
   const listHeadersReceived = useRef(false);
   const prioritizeStories = useCallback(() => {
     listHeadersReceived.current = true;
@@ -66,7 +71,8 @@ export default function StoryOverview() {
       ? [{ id: story.id, title: story.representativeArticle.title, latitude: preview.latitude,
         longitude: preview.longitude, imageUrl: preview.imageUrl }] : [];
   }), [page]);
-  const mapData = useMapPositions(filters, refreshKey, mapEnabled, previews);
+  const positionsEnabled = mapEnabled && (previews.length === 0 || mapInitializationSettled);
+  const mapData = useMapPositions(filters, refreshKey, positionsEnabled, previews);
 
   useLagebildUrlSync({ filters, mapBounds, selectedId });
 
@@ -116,7 +122,7 @@ export default function StoryOverview() {
       <Paper component="section" aria-label="Globales Lagebild" variant="outlined" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minHeight: 0, overflow: "hidden", borderRadius: 2.5, boxShadow: "0 16px 40px rgba(20,45,34,.09)", "@media (min-width:800px) and (min-height:600px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 360px)", flex: 1 } }}>
         <Box component="section" aria-label="Weltkarte" sx={{ position: "relative", minWidth: 0, height: "clamp(280px, 50svh, 480px)", bgcolor: "#dbeae3", "@media (min-width:800px) and (min-height:600px)": { height: "auto", minHeight: 0 } }}>
           {(mapPrepared || mapEnabled) && <Suspense fallback={<Box role="status" sx={{ p: 2 }}>Karte wird vorbereitet …</Box>}>
-            <LiveMap positions={mapData.positions} initialMarkers={mapData.isPreview ? previews : undefined} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
+            <LiveMap positions={mapData.positions} initialMarkers={mapData.isPreview ? previews : undefined} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} onInitializationSettled={finishMapInitialization} />
           </Suspense>}
           {mapData.isLoading && <Box sx={{ position: "absolute", top: 16, left: 16, right: 64, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }} role="status">Vollständige Karte wird geladen …</Box>}
           {mapData.error && <Alert severity="error" sx={{ position: "absolute", top: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenereignisse konnten nicht geladen werden. {mapData.error}</Alert>}

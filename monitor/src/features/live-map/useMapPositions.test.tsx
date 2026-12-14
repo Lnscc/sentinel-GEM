@@ -11,6 +11,25 @@ describe("vollständige Kartenpositionen", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(cleanup);
 
+  it("zeigt Bootstrappositionen vor der API-Freigabe und lädt nach Bereitschaft genau einmal", async () => {
+    let release!: (response: Response) => void;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    const { result, rerender } = renderHook(({ enabled }) => useMapPositions(DEFAULT_FILTERS, 0, enabled, [berlin]),
+      { initialProps: { enabled: false } });
+    expect(result.current.positions).toEqual([berlin]);
+    expect(result.current.isPreview).toBe(true);
+    expect(result.current.isLoading).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    rerender({ enabled: true });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    rerender({ enabled: true });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await act(async () => { release(await response([])); });
+    expect(result.current.positions).toEqual([]);
+    expect(result.current.isPreview).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it("zeigt echte Story-Positionen während des Ladens und ersetzt sie durch die vollständige Antwort", async () => {
     let release!: (response: Response) => void;
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
