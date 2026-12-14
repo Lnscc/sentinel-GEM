@@ -3,6 +3,7 @@ package com.example.globalnewsenginev1.stories.api;
 import com.example.globalnewsenginev1.stories.query.ExploreQueryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.h2.jdbcx.JdbcDataSource;
 
 import java.util.List;
 
@@ -14,9 +15,15 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standal
 
 class ExploreControllerTests {
 
+    private static JdbcTemplate jdbcFixture() {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:controller-" + System.nanoTime());
+        return new JdbcTemplate(source);
+    }
+
     @Test
     void defaultsToTheLast24HoursAndReturnsExplicitEmptyCorpusBounds() throws Exception {
-        ExploreQueryService query = new ExploreQueryService(new JdbcTemplate(), "version") {
+        ExploreQueryService query = new ExploreQueryService(jdbcFixture(), "version") {
             @Override
             public Page<StoryResult> stories(String period, String text, String country, String domain, int page) {
                 assertThat(period).isEqualTo("24h");
@@ -39,7 +46,7 @@ class ExploreControllerTests {
 
     @Test
     void rejectsInvalidRequestOptionsBeforeQueryingTheDatabase() throws Exception {
-        var mvc = standaloneSetup(new ExploreController(new ExploreQueryService(new JdbcTemplate(), "version")))
+        var mvc = standaloneSetup(new ExploreController(new ExploreQueryService(jdbcFixture(), "version")))
                 .setControllerAdvice(new StoryApiExceptionHandler()).build();
 
         for (String page : List.of("-1", "0", "1.1", "2147483648")) {

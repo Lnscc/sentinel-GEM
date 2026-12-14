@@ -89,6 +89,7 @@ public class StoryQueryService {
             """;
 
     private final JdbcTemplate jdbcTemplate;
+    private final PublicReadQueries reads;
     private final String visibleVersion;
     private final RetentionWindow retention;
     private final String storyFrom;
@@ -102,11 +103,17 @@ public class StoryQueryService {
         this(jdbcTemplate, visibleVersion, new RetentionWindow());
     }
 
+    public StoryQueryService(JdbcTemplate jdbcTemplate, String visibleVersion, RetentionWindow retention) {
+        this(jdbcTemplate, visibleVersion, retention, new PublicReadQueries(jdbcTemplate));
+    }
+
     @Autowired
     public StoryQueryService(JdbcTemplate jdbcTemplate,
-                             @Value("${stories.visible-version}") String visibleVersion, RetentionWindow retention) {
+                             @Value("${stories.visible-version}") String visibleVersion, RetentionWindow retention,
+                             PublicReadQueries reads) {
         this.retention = retention;
-        this.jdbcTemplate = jdbcTemplate;
+        this.reads = reads;
+        this.jdbcTemplate = reads.jdbc();
         this.visibleVersion = visibleVersion;
         this.postgres = isPostgres(jdbcTemplate);
         this.storyFrom = postgres ? VISIBLE_STORY : RetainedStorySql.LEGACY_FROM;
@@ -132,8 +139,8 @@ public class StoryQueryService {
     }
 
     public List<StoryCountry> countries() {
-        return jdbcTemplate.query(countriesSql,
-                (rs, row) -> new StoryCountry(rs.getString(1), CountryNames.name(rs.getString(1))), Timestamp.from(retention.cutoff()), visibleVersion);
+        return reads.read(() -> jdbcTemplate.query(countriesSql,
+                (rs, row) -> new StoryCountry(rs.getString(1), CountryNames.name(rs.getString(1))), Timestamp.from(retention.cutoff()), visibleVersion));
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
@@ -143,14 +150,14 @@ public class StoryQueryService {
         parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
-        return jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
+        return reads.read(() -> jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
                         + mapFrom + filters + """
                          AND primary_location.latitude BETWEEN -90 AND 90
                          AND primary_location.longitude BETWEEN -180 AND 180
                          ORDER BY story.public_id
                         """,
                 (rs, row) -> new StoryMapPosition(rs.getObject("public_id", UUID.class),
-                        rs.getDouble("latitude"), rs.getDouble("longitude")), parameters.toArray());
+                        rs.getDouble("latitude"), rs.getDouble("longitude")), parameters.toArray()));
     }
 
     public List<StoryMapMarker> mapMarkers(List<UUID> ids) {
@@ -168,13 +175,14 @@ public class StoryQueryService {
             parameters.addAll(uniqueIds);
         }
         parameters.addAll(uniqueIds);
-        return jdbcTemplate.query("SELECT story.public_id, story.representative_title, story.representative_main_image_url, story.representative_article_id "
-                + from + " ORDER BY story.public_id",
+        String sql = "SELECT story.public_id, story.representative_title, story.representative_main_image_url, story.representative_article_id "
+                + from + " ORDER BY story.public_id";
+        return reads.read(() -> jdbcTemplate.query(sql,
                 (rs, row) -> new StoryMapMarker(rs.getObject("public_id", UUID.class),
                         rs.getString("representative_title"),
                         com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(
                                 rs.getLong("representative_article_id"), rs.getString("representative_main_image_url"))),
-                parameters.toArray());
+                parameters.toArray()));
     }
 
     public StoryPage stories(int offset, int limit, String sort, String direction,
@@ -213,15 +221,17 @@ public class StoryQueryService {
         } else {
             sql = storySelect + filters + order + "\nLIMIT ? OFFSET ?";
         }
-        List<StoryRow> rows = jdbcTemplate.query(sql,
-                (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
-                pageParameters.toArray());
-        List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
-        long total = rows.isEmpty()
-                ? jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray())
-                : rows.getFirst().total();
-        return new StoryPage(stories, offset, limit, total);
+        return reads.read(() -> {
+            List<StoryRow> rows = jdbcTemplate.query(sql,
+                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
+                    pageParameters.toArray());
+            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
+            long total = rows.isEmpty()
+                    ? jdbcTemplate.queryForObject(
+                            "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray())
+                    : rows.getFirst().total();
+            return new StoryPage(stories, offset, limit, total);
+        });
     }
 
     private List<StorySummary> withLocations(List<StorySummary> stories) {
@@ -344,6 +354,10 @@ public class StoryQueryService {
     }
 
     public Optional<StoryDetail> story(UUID id) {
+        return reads.read(() -> readStory(id));
+    }
+
+    private Optional<StoryDetail> readStory(UUID id) {
         String sql = postgres ? STORY_COLUMNS + RetainedStorySql.DETAIL_FROM
                 : storySelect + " AND story.public_id = ?";
         Object[] parameters = postgres

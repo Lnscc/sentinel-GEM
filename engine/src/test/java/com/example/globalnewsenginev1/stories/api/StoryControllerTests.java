@@ -5,6 +5,7 @@ import com.example.globalnewsenginev1.stories.query.StoryCountry;
 import com.example.globalnewsenginev1.stories.query.StoryDetail;
 import com.example.globalnewsenginev1.stories.query.StoryLocation;
 import com.example.globalnewsenginev1.stories.query.StoryMapPosition;
+import com.example.globalnewsenginev1.images.ThumbnailUrls;
 import com.example.globalnewsenginev1.stories.query.StoryMapMarker;
 import com.example.globalnewsenginev1.stories.query.StoryMember;
 import com.example.globalnewsenginev1.stories.query.StoryPage;
@@ -14,6 +15,7 @@ import com.example.globalnewsenginev1.stories.query.StorySummary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.h2.jdbcx.JdbcDataSource;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
@@ -24,12 +26,19 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
 
 class StoryControllerTests {
+
+    private static JdbcTemplate jdbcFixture() {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:controller-" + System.nanoTime());
+        return new JdbcTemplate(source);
+    }
 
     private StubStoryQueryService queryService;
     private MockMvc mockMvc;
@@ -222,7 +231,7 @@ class StoryControllerTests {
         private final Map<UUID, StoryDetail> details = new HashMap<>();
 
         StubStoryQueryService() {
-            super(new JdbcTemplate(), "unused");
+            super(jdbcFixture(), "unused");
         }
 
         @Override

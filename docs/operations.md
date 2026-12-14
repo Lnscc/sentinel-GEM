@@ -139,6 +139,15 @@ ausreichende Produktionskapazitaet.
 
 ## Start
 
+Oeffentliche Story-/Explore-Leseaufrufe verwenden eine eigene Read-only-Transaktion
+mit Repeatable Read. `stories.query.timeout` begrenzt sie standardmaessig auf
+zehn Sekunden per Spring/JDBC; PostgreSQL erhaelt zusaetzlich ein transaktionslokales
+`statement_timeout`. Damit endet ein bereits gestartetes SQL-Statement auch,
+wenn der aufrufende Engine-Prozess waehrenddessen verschwindet. Serverwerte
+werden nach Commit oder Rollback zurueckgesetzt; Hintergrundjobs behalten ihre
+eigenen Budgets. Die Wartezeit auf eine freie Poolverbindung ist nicht Teil dieses
+Limits. Details und Nachweisgrenzen: [Read-Deadlines](performance/GEM-139-read-deadlines-2026-12-14.md).
+
 Die Engine setzt bei jeder neuen Hikari-Datenbankverbindung `SET jit = off`.
 Die Retention-Projektion der Story-Abfragen kann sonst mehrere Sekunden allein
 mit PostgreSQL-JIT-Kompilierung verbringen, auch bei kleinen Ergebnisseiten.
