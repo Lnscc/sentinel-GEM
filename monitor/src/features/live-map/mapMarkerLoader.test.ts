@@ -7,6 +7,19 @@ const response = (body: unknown, ok = true) => Promise.resolve({ ok, status: ok 
 describe("sichtbare Kartenmetadaten", () => {
   beforeEach(() => vi.restoreAllMocks());
 
+  it("nutzt Story-Vorschaumetadaten sofort und lädt nur unbekannte IDs", async () => {
+    const preview = { ...marker("preview"), imageUrl: `/api/articles/1/thumbnail?v=${"a".repeat(64)}` };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => response([marker("other")]));
+    const loader = createMapMarkerLoader([preview]);
+    expect((await loader.load(["preview"])).get("preview")).toEqual(preview);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await loader.load(["preview", "other"]);
+    expect(new URL(String(fetchMock.mock.calls[0][0]), "http://localhost").searchParams.get("ids")).toBe("other");
+    const fresh = createMapMarkerLoader();
+    await fresh.load(["preview"]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("dedupliziert IDs, lädt höchstens 100 pro Anfrage und verwendet den Cache", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
       const ids = new URL(String(input), "http://localhost").searchParams.get("ids")!.split(",");

@@ -104,6 +104,8 @@ class StoryQueryServiceTests {
         jdbc.update("UPDATE story_locations SET latitude = NULL WHERE story_id = ?", new UUID(0, 108));
         seedLocation(109, 2, "Only secondary", "GM", "GM16", 52, 13, 100, 1, 1);
         seedLocation(110, "Not finite", "GM", "GM16", Double.NaN, Double.POSITIVE_INFINITY, 100, 1, 1);
+        seedLocation(105, "Null longitude", "GM", "GM16", 52, 13, 100, 1, 1);
+        jdbc.update("UPDATE story_locations SET longitude = NULL WHERE story_id = ?", new UUID(0, 105));
         jdbc.execute("DROP TABLE gdelt_events");
 
         List<StoryMapPosition> positions = service.mapPositions(StorySearchCriteria.defaults());
@@ -115,6 +117,66 @@ class StoryQueryServiceTests {
             assertThat(position.latitude()).isEqualTo(52);
             assertThat(position.longitude()).isEqualTo(13);
         });
+        var all = new ArrayList<>(service.stories(0, 100, "time", "asc").stories());
+        all.addAll(service.stories(100, 100, "time", "asc").stories());
+        for (StorySummary story : all) {
+            var position = positions.stream().filter(value -> value.id().equals(story.id())).findFirst();
+            if (position.isEmpty()) assertThat(story.mapPreview()).isNull();
+            else {
+                assertThat(story.mapPreview()).isNotNull();
+                assertThat(story.mapPreview().latitude()).isEqualTo(position.orElseThrow().latitude());
+                assertThat(story.mapPreview().longitude()).isEqualTo(position.orElseThrow().longitude());
+            }
+        }
+        StorySummary secondaryOnly = all.stream().filter(story -> story.id().equals(new UUID(1, 109))).findFirst().orElseThrow();
+        assertThat(secondaryOnly.location()).isNotNull();
+        assertThat(secondaryOnly.mapPreview()).isNull();
+    }
+
+    @Test
+    void listMapPreviewUsesTheSameImageRevisionAndInclusiveCoordinatesAsMarkers() {
+        seedVersion(1, "visible-version", "ACTIVE");
+        String[] images = {"https://bilder.example/世界/überblick.jpg", null, "", "  "};
+        for (int i = 1; i <= images.length; i++) {
+            seedArticle(i, "image-" + i, "2026-09-01T10:00:00Z");
+            seedStory(i, 1, "image-" + i, "ACTIVE", "2026-09-01T10:00:00Z");
+            seedLocation(i, "Location " + i, "GM", "GM16", i == 2 ? -90 : 52, i == 2 ? 180 : 13, 100, 1, 1);
+            jdbc.update("UPDATE stories SET representative_main_image_url = ? WHERE id = ?", images[i - 1], new UUID(0, i));
+        }
+        var page = service.stories(0, 20, "time", "asc");
+        var positions = service.mapPositions(StorySearchCriteria.defaults());
+        var markers = service.mapMarkers(page.stories().stream().map(StorySummary::id).toList());
+        assertThat(page.stories()).hasSize(4);
+        for (StorySummary story : page.stories()) {
+            var position = positions.stream().filter(value -> value.id().equals(story.id())).findFirst().orElseThrow();
+            var marker = markers.stream().filter(value -> value.id().equals(story.id())).findFirst().orElseThrow();
+            assertThat(story.mapPreview()).isEqualTo(new StoryMapPreview(position.latitude(), position.longitude(), marker.imageUrl()));
+            if (!story.id().equals(new UUID(1, 1))) assertThat(story.mapPreview().imageUrl()).isNull();
+        }
+        assertThat(page.stories().getFirst().mapPreview().imageUrl()).isEqualTo(
+                com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(1, images[0]));
+        StorySummary first = page.stories().getFirst();
+        assertThat(new StorySummary(first.id(), first.state(), first.effectiveFrom(), first.effectiveTo(),
+                first.location(), first.locations(), first.representativeArticle(), first.memberCount(), first.sourceCount()).mapPreview()).isNull();
+    }
+
+    @Test
+    void removedStoredRepresentativeDoesNotSeedDifferentFallbackMetadata() {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "stored", "2026-09-01T10:00:00Z");
+        seedArticle(2, "replacement", "2026-09-02T10:00:00Z");
+        UUID id = seedStory(1, 1, "stored", "ACTIVE", "2026-09-02T10:00:00Z");
+        seedMember(1, 1, 2, 1, "MATCHED_COMPONENT");
+        jdbc.update("DELETE FROM story_memberships WHERE article_id = 1");
+        seedGkg(2, 2, "Replacement GKG headline", "[]");
+        jdbc.update("UPDATE gdelt_gkg SET main_image_url = 'https://example.org/replacement.jpg' WHERE article_id = 2");
+        seedLocation(1, "Still located", "GM", "GM16", 52, 13, 100, 1, 1);
+        StorySummary result = service.stories(0, 20, "time", "desc").stories().getFirst();
+        assertThat(result.representativeArticle().id()).isEqualTo(2);
+        assertThat(result.representativeArticle().mainImageUrl()).isEqualTo("https://example.org/replacement.jpg");
+        assertThat(result.mapPreview()).isNull();
+        assertThat(service.mapPositions(StorySearchCriteria.defaults())).extracting(StoryMapPosition::id).containsExactly(id);
+        assertThat(service.mapMarkers(List.of(id)).getFirst().imageUrl()).isNull();
     }
 
     @Test
@@ -611,6 +673,7 @@ class StoryQueryServiceTests {
         assertThat(result.representativeArticle().id()).isEqualTo(2);
         assertThat(result.effectiveFrom()).isEqualTo(Instant.parse("2026-09-01T10:00:00Z"));
         assertThat(result.location()).isNull();
+        assertThat(result.mapPreview()).isNull();
         assertThat(result.locations()).isEmpty();
         assertThat(service.story(mixed).orElseThrow().members()).hasSize(1);
         assertThat(service.story(mixed).orElseThrow().locations()).isEmpty();
