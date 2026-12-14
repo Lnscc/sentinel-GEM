@@ -51,3 +51,60 @@ The fixture does not simulate ingestion, snapshot scans, network transfer or
 shared production disk/cache competition. Query samples warm the database,
 and natural autovacuum may run; the churn stage is not a guaranteed cold cache
 or a permanently non-all-visible state. Report these limits with any timings.
+
+## Extended API SQL matrix (opt in)
+
+Prepare or run this only in an isolated local measurement window; it does not
+query production. The legacy command still defaults to baseline `4ab0206`,
+three samples, and the original list/map output labels. Current map SQL now
+uses the service's actual `MAP_FROM` projection rather than the list-selection
+projection.
+
+```powershell
+python scripts/gem139-latency/run.py --extended-matrix --baseline 310b871 --repeats 20 --statement-timeout-seconds 30 --java-home 'C:/Program Files/Java/jdk-22' --output target/gem139-extended-api-sql.json
+```
+
+With `--extended-matrix`, baseline defaults to `310b871` and repeats to **20**.
+`--repeats` can be reduced for a separately identified harness pilot. Each of
+the three existing stages (`before`, `indexed`, `churned`) measures these five
+scenarios for both versions, on the same fixed 60,000-story fixture:
+
+| Scenario | Actual query path | Time/filter/sort |
+|---|---|---|
+| `list` | Selection-before-hydration and that version's page projection | 24 h, priority descending, time descending, public ID ascending, limit 100 |
+| `map` | Current `MAP_FROM` (`details=false`), not `SELECTION_FROM`; historical 310b871 still uses its actual blank-query selection helper | 24 h, valid coordinates, public ID ascending |
+| `countries` | Current constructor's `countriesSql(storyFrom)`; historical static `STORY_COUNTRIES` selection projection | No 24-hour filter; retained data, nonblank country, distinct sorted codes |
+| `country-gm` | Same page path as the ordinary list | Country `GM`, standard 24 h, same sort and limit |
+| `search-berlin` | Direct hydrate-all `FROM`; no selected-page path for nonblank `q` | Standard 24 h, the service's five LOWER/LIKE predicates, same sort and limit |
+
+The runner extracts the actual Java fragments and search predicate from the
+baseline and working service sources. It resolves used service paths rather
+than relying on similarly named unused constants. An unfamiliar service form
+or unbound parameter fails before Docker startup. SQL definitions, source and
+query hashes, path selection, resource settings and limits are saved with the
+result. Existing common response columns are compared; this is not a hash of
+new additive API fields or follow-up location hydration.
+
+Within each stage, scenarios rotate and every matched baseline/current pair
+alternates order by repetition. The 20 samples per variant are
+`EXPLAIN (ANALYZE, BUFFERS)` server execution times; client command wall time is
+recorded separately. Output includes all samples/plans, n, p50, empirical
+nearest-rank p95 (19th sorted value at n=20), maximum, failures and timeouts.
+The configurable per-statement limit defaults to 30 seconds; values between
+1 and 90 seconds are accepted. It is not a performance improvement or an
+automatic allowance for production queries to run that long.
+
+Every scenario also records a row count and hash of its ordered common result
+after sampling. Baseline/current hashes and counts must match, and all five
+fixtures must be nonempty (`GM` and `Berlin` are present). An unavailable hash,
+empty scenario, failure or timeout makes the extended result incomplete;
+differing results fail it. The process exits nonzero unless every requested
+sample succeeded and all results matched. Successful-only summaries are
+explicitly separate: if any sample fails/times out, full-distribution
+p50/p95/maximum remain unresolved rather than silently dropping it.
+
+This matrix is **isolated synthetic SQL**, not HTTP latency, browser p95,
+whole-pipeline throughput or a live before/after causal claim. It has no
+parallel ingestion/snapshot/retention workload and no expired fallback cohort.
+The unchanged fixed fixture, CPU cap (0.75), memory (1 GiB), JIT-off setting and
+index/churn stages retain their previous limitations.
