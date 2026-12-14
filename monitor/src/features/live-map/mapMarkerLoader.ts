@@ -1,7 +1,7 @@
 import type { StoryMapMarkerData } from "./mapTypes";
 
-export default function createMapMarkerLoader() {
-  const cache = new Map<string, StoryMapMarkerData | null>();
+export default function createMapMarkerLoader(initial: StoryMapMarkerData[] = []) {
+  const cache = new Map<string, StoryMapMarkerData | null>(initial.map((marker) => [marker.id, marker]));
   type Request = { ids: string[]; controller: AbortController; promise: Promise<void> };
   const pending = new Map<string, Request>();
   let aborted = false;

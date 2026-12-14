@@ -11,6 +11,53 @@ describe("vollständige Kartenpositionen", () => {
   beforeEach(() => vi.restoreAllMocks());
   afterEach(cleanup);
 
+  it("zeigt echte Story-Positionen während des Ladens und ersetzt sie durch die vollständige Antwort", async () => {
+    let release!: (response: Response) => void;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    const { result } = renderHook(() => useMapPositions(DEFAULT_FILTERS, 0, true, [berlin, paris]));
+    expect(result.current.positions).toEqual([berlin, paris]);
+    expect(result.current.isPreview).toBe(true);
+    expect(result.current.isLoading).toBe(true);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+    await act(async () => { release(await response([paris])); });
+    expect(result.current.positions).toEqual([paris]);
+    expect(result.current.isPreview).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it.each([false, true])("eine vollständige leere/fehlerhafte Antwort maskiert die Vorschau nicht weiter (Fehler: %s)", async (fail) => {
+    let release!: (response: Response) => void;
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    const { result, rerender } = renderHook(({ previews }) => useMapPositions(DEFAULT_FILTERS, 0, true, previews),
+      { initialProps: { previews: [berlin] } });
+    expect(result.current.isPreview).toBe(true);
+    await act(async () => { release(await response([], !fail)); });
+    expect(result.current.positions).toEqual([]);
+    expect(result.current.isPreview).toBe(false);
+    expect(result.current.isLoading).toBe(false);
+    expect(Boolean(result.current.error)).toBe(fail);
+    rerender({ previews: [berlin, paris] });
+    expect(result.current.positions).toEqual([]);
+  });
+
+  it("verwirft alte Vollantworten auch nach dem Wechsel auf eine neue Filtervorschau", async () => {
+    const pending: { signal: AbortSignal; release: (response: Response) => void }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => new Promise((release) => {
+      pending.push({ signal: init!.signal as AbortSignal, release });
+    }));
+    const { result, rerender } = renderHook(({ country, previews }) => useMapPositions({ ...DEFAULT_FILTERS, country }, 0, true, previews),
+      { initialProps: { country: "GM", previews: [berlin] } });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    rerender({ country: "FR", previews: [paris] });
+    expect(result.current.positions).toEqual([paris]);
+    expect(pending[0].signal.aborted).toBe(true);
+    await act(async () => { pending[0].release(await response([berlin])); });
+    expect(result.current.positions).toEqual([paris]);
+    await act(async () => { pending[1].release(await response([])); });
+    expect(result.current.positions).toEqual([]);
+    expect(result.current.isPreview).toBe(false);
+  });
+
   it("lädt alle Positionen ohne Seitenlimit und übergibt die fachlichen Filter", async () => {
     const positions = Array.from({ length: 151 }, (_, index) => ({ ...berlin, id: String(index) }));
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => response(positions));

@@ -67,7 +67,7 @@ public class StoryQueryService {
                    primary_location.source, primary_location.confidence,
                    primary_location.supporting_articles, primary_location.supporting_domains,
             """ + STORY_ARTICLE_COLUMNS + """
-            , story.member_count, story.source_count
+            , story.member_count, story.source_count, story.representative_is_stored
             """;
 
     private static final String STORY_SELECT = STORY_COLUMNS + ", COUNT(*) OVER() AS filtered_total " + VISIBLE_STORY;
@@ -240,7 +240,7 @@ public class StoryQueryService {
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.getOrDefault(story.id(), StoryLocations.EMPTY).primary(),
                 locations.getOrDefault(story.id(), StoryLocations.EMPTY).all(),
-                story.representativeArticle(), story.memberCount(), story.sourceCount())).toList();
+                story.representativeArticle(), story.memberCount(), story.sourceCount(), story.mapPreview())).toList();
     }
 
     private String filterClause(StorySearchCriteria criteria, List<Object> parameters) {
@@ -387,7 +387,19 @@ public class StoryQueryService {
                 List.of(),
                 article(resultSet),
                 resultSet.getLong("member_count"),
-                resultSet.getLong("source_count"));
+                resultSet.getLong("source_count"),
+                mapPreview(resultSet));
+    }
+
+    private StoryMapPreview mapPreview(ResultSet resultSet) throws SQLException {
+        if (!resultSet.getBoolean("representative_is_stored")) return null;
+        Double latitude = nullableDouble(resultSet, "latitude");
+        Double longitude = nullableDouble(resultSet, "longitude");
+        if (latitude == null || longitude == null || !Double.isFinite(latitude) || !Double.isFinite(longitude)
+                || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+        return new StoryMapPreview(latitude, longitude,
+                com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(resultSet.getLong("article_id"),
+                        resultSet.getString("main_image_url")));
     }
 
     private Map<UUID, StoryLocations> locations(List<UUID> storyIds) {
@@ -417,7 +429,8 @@ public class StoryQueryService {
         Map<UUID, List<StoryLocation>> locations = new HashMap<>();
         jdbcTemplate.query(sql, resultSet -> {
             UUID storyId = resultSet.getObject("public_id", UUID.class);
-            locations.computeIfAbsent(storyId, ignored -> new ArrayList<>()).add(location(resultSet));
+            StoryLocation location = location(resultSet);
+            if (location != null) locations.computeIfAbsent(storyId, ignored -> new ArrayList<>()).add(location);
         }, parameters.toArray());
         Map<UUID, StoryLocations> selected = new HashMap<>();
         locations.forEach((storyId, values) -> selected.put(storyId, new StoryLocations(values.getFirst(), values)));

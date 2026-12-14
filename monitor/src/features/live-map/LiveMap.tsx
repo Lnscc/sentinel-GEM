@@ -7,7 +7,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { ClusterMapMarker, StoryMapMarker } from "./MapMarkers";
 import createMapMarkerLoader from "./mapMarkerLoader";
-import type { StoryMapPosition } from "./mapTypes";
+import type { StoryMapMarkerData, StoryMapPosition } from "./mapTypes";
 
 setWorkerUrl(workerUrl);
 const SOURCE = "stories";
@@ -39,7 +39,7 @@ function removeMarkers(markers: RenderedMarker[]) {
 }
 
 export type MapBounds = { west: number; south: number; east: number; north: number };
-type Props = { positions: StoryMapPosition[]; selectedId?: string; initialBounds?: MapBounds; worldViewReset: number; onSelect: (id: string) => void; onBoundsChange: (bounds: MapBounds) => void };
+type Props = { positions: StoryMapPosition[]; initialMarkers?: StoryMapMarkerData[]; selectedId?: string; initialBounds?: MapBounds; worldViewReset: number; onSelect: (id: string) => void; onBoundsChange: (bounds: MapBounds) => void };
 
 function cameraPosition(map: MapLibreMap) {
   const center = map.getCenter();
@@ -55,7 +55,7 @@ function normalizeBounds(bounds: MapBounds): MapBounds {
   return { ...bounds, west: normalizeLongitude(bounds.west), east: normalizeLongitude(bounds.east) };
 }
 
-export default function LiveMap({ positions, selectedId, initialBounds, worldViewReset, onSelect, onBoundsChange }: Props) {
+export default function LiveMap({ positions, initialMarkers, selectedId, initialBounds, worldViewReset, onSelect, onBoundsChange }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap>(null);
   const globalCamera = useRef<string | undefined>(undefined);
@@ -193,7 +193,11 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
             created.push(marker);
             return marker;
           };
-          const next = entries.filter(({ ids }) => details.has(ids[0])).map(({ feature, coordinates, clusterId, ids }) => {
+          const next = entries.map(({ feature, coordinates, clusterId, ids }) => {
+            const identity = clusterId === undefined
+              ? JSON.stringify(["story", ids[0], coordinates])
+              : JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated, [...ids].sort()]);
+            if (!details.has(ids[0])) return previous.get(identity) ?? null;
             if (clusterId !== undefined) {
               const imageUrls = ids.map((id) => details.get(id)?.imageUrl);
               return markerFor(
@@ -211,7 +215,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
                   }}
                 />,
                 coordinates,
-                JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated]),
+                identity,
                 JSON.stringify(["cluster", coordinates, feature.properties.point_count, feature.properties.point_count_abbreviated, imageUrls]),
                 clusterId,
               );
@@ -222,7 +226,7 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
             return markerFor(
               <StoryMapMarker title={detail.title || "Unbenanntes Ereignis"} imageUrl={detail.imageUrl} selected={selected} onClick={() => onSelect(detail.id)} />,
               coordinates,
-              JSON.stringify(["story", detail.id, coordinates]),
+              identity,
               JSON.stringify(["story", coordinates, detail, selected]),
             );
           });
@@ -238,7 +242,8 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
         const primary = entries.map(({ ids }) => ids[0]);
         const additional = entries.flatMap(({ ids }) => ids.slice(1));
         const missing = primary.filter((id) => !loader.cache.has(id));
-        if (missing.length && markersRef.current.every((marker) => marker.loader === loader)) renderLoaded();
+        // Remove obsolete identities before metadata can block or fail; retain valid markers while refreshing.
+        renderLoaded();
         // Every visible cluster can start its first actual picture before extra preview metadata.
         await loader.load(missing, renderLoaded);
         if (version !== renderVersion.current) return;
@@ -306,11 +311,11 @@ export default function LiveMap({ positions, selectedId, initialBounds, worldVie
     renderVersion.current++;
     awaitingSource.current = true;
     markerLoader.current?.abort();
-    markerLoader.current = createMapMarkerLoader();
+    markerLoader.current = createMapMarkerLoader(initialMarkers);
     setMarkerError(undefined);
     (mapRef.current?.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(dataRef.current);
     if (!dataRef.current.features.length) queueMicrotask(() => void renderMarkersRef.current?.());
-  }, [data, storyCoordinates]);
+  }, [data, storyCoordinates, initialMarkers]);
 
   useEffect(() => { void renderMarkersRef.current?.(); }, [selectedId]);
 

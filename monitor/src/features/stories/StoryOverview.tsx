@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Paper, Stack, Typography } from "@mui/material";
 import StoryEventList from "./StoryEventList";
 import type { MapBounds } from "../live-map/LiveMap";
@@ -54,7 +54,14 @@ export default function StoryOverview() {
       setMapEnabled(true);
     }
   }, [page, error, lastLoadedAt, prioritizeStories]);
-  const mapData = useMapPositions(filters, refreshKey, mapEnabled);
+  const previews = useMemo(() => (page?.stories ?? []).flatMap((story) => {
+    const preview = story.mapPreview;
+    return preview && Number.isFinite(preview.latitude) && Number.isFinite(preview.longitude)
+      && Math.abs(preview.latitude) <= 90 && Math.abs(preview.longitude) <= 180
+      ? [{ id: story.id, title: story.representativeArticle.title, latitude: preview.latitude,
+        longitude: preview.longitude, imageUrl: preview.imageUrl }] : [];
+  }), [page]);
+  const mapData = useMapPositions(filters, refreshKey, mapEnabled, previews);
 
   useLagebildUrlSync({ filters, mapBounds, selectedId });
 
@@ -104,9 +111,9 @@ export default function StoryOverview() {
       <Paper component="section" aria-label="Globales Lagebild" variant="outlined" sx={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minHeight: 0, overflow: "hidden", borderRadius: 2.5, boxShadow: "0 16px 40px rgba(20,45,34,.09)", "@media (min-width:800px) and (min-height:600px)": { gridTemplateColumns: "minmax(0, 1fr) minmax(300px, 360px)", flex: 1 } }}>
         <Box component="section" aria-label="Weltkarte" sx={{ position: "relative", minWidth: 0, height: "clamp(280px, 50svh, 480px)", bgcolor: "#dbeae3", "@media (min-width:800px) and (min-height:600px)": { height: "auto", minHeight: 0 } }}>
           {mapEnabled && <Suspense fallback={<Box role="status" sx={{ p: 2 }}>Karte wird vorbereitet …</Box>}>
-            <LiveMap positions={mapData.positions} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
+            <LiveMap positions={mapData.positions} initialMarkers={mapData.isPreview ? previews : undefined} selectedId={selectedId} initialBounds={initialUrlState.mapBounds} worldViewReset={worldViewReset} onSelect={select} onBoundsChange={changeBounds} />
           </Suspense>}
-          {mapData.isLoading && mapData.positions.length === 0 && <Box sx={{ position: "absolute", top: 16, left: 16, right: 64, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }} role="status">Kartenereignisse werden geladen …</Box>}
+          {mapData.isLoading && <Box sx={{ position: "absolute", top: 16, left: 16, right: 64, zIndex: 2, bgcolor: "background.paper", borderRadius: 1, px: 2, py: 1 }} role="status">Vollständige Karte wird geladen …</Box>}
           {mapData.error && <Alert severity="error" sx={{ position: "absolute", top: 16, left: 16, right: 56, zIndex: 2 }}>Die Kartenereignisse konnten nicht geladen werden. {mapData.error}</Alert>}
         </Box>
         <Box component="aside" ref={panelRef} aria-label="Ereignisse und Details" sx={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, borderTop: 1, borderColor: "divider", overflow: "hidden", "@media (min-width:800px) and (min-height:600px)": { borderTop: 0, borderLeft: 1, borderColor: "divider" } }}>

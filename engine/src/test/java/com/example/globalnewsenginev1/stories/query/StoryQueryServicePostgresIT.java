@@ -474,6 +474,54 @@ class StoryQueryServicePostgresIT {
     }
 
     @Test
+    void certifiedListPreviewsAreAnExactSubsetOfMapPositionsAndMarkerRevisions() throws Exception {
+        seedReadCertificates(8);
+        String image = "https://bilder.example/世界/überblick.jpg";
+        jdbc.update("UPDATE stories SET representative_main_image_url = ? WHERE representative_article_id = 1", image);
+        jdbc.execute("UPDATE stories SET representative_main_image_url = '  ' WHERE representative_article_id = 2");
+        jdbc.execute("UPDATE story_locations SET latitude = -90, longitude = 180 WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 3)");
+        jdbc.execute("UPDATE story_locations SET longitude = NULL WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 4)");
+        jdbc.execute("UPDATE story_locations SET latitude = 91 WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 5)");
+        jdbc.execute("UPDATE story_locations SET latitude = 'NaN'::double precision, longitude = 'Infinity'::double precision WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 6)");
+        jdbc.execute("UPDATE story_locations SET rank = 2 WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 7)");
+        jdbc.execute("UPDATE story_locations SET latitude = NULL WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 8)");
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        var page = service.stories(0, 20, "time", "asc");
+        var positions = service.mapPositions(StorySearchCriteria.defaults());
+        var markers = service.mapMarkers(page.stories().stream().map(StorySummary::id).toList());
+        assertThat(page.stories()).hasSize(8);
+        assertThat(positions).hasSize(3);
+        for (StorySummary story : page.stories()) {
+            var position = positions.stream().filter(value -> value.id().equals(story.id())).findFirst();
+            if (position.isEmpty()) assertThat(story.mapPreview()).isNull();
+            else {
+                var markerValue = markers.stream().filter(value -> value.id().equals(story.id())).findFirst().orElseThrow();
+                assertThat(story.mapPreview()).isEqualTo(new StoryMapPreview(position.orElseThrow().latitude(), position.orElseThrow().longitude(), markerValue.imageUrl()));
+            }
+        }
+        StorySummary first = page.stories().stream().filter(story -> story.representativeArticle().id() == 1).findFirst().orElseThrow();
+        assertThat(first.mapPreview().imageUrl()).isEqualTo(com.example.globalnewsenginev1.images.ThumbnailUrls.forArticle(1, image));
+        StorySummary secondaryOnly = page.stories().stream().filter(story -> story.representativeArticle().id() == 7).findFirst().orElseThrow();
+        assertThat(secondaryOnly.location()).isNotNull();
+        assertThat(secondaryOnly.mapPreview()).isNull();
+    }
+
+    @Test
+    void uncertifiedReplacementDoesNotPublishGkgMetadataAsAnExactMapSeed() throws Exception {
+        seedReadCertificates(1);
+        jdbc.execute("DELETE FROM story_memberships WHERE article_id = 1");
+        jdbc.execute("DELETE FROM story_read_certificates");
+        jdbc.execute("UPDATE gdelt_gkg SET main_image_url = 'https://example.org/replacement.jpg' WHERE article_id = 2");
+        StoryQueryService service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        StorySummary result = service.stories(0, 20, "time", "desc").stories().getFirst();
+        assertThat(result.representativeArticle().id()).isEqualTo(2);
+        assertThat(result.representativeArticle().mainImageUrl()).isEqualTo("https://example.org/replacement.jpg");
+        assertThat(result.mapPreview()).isNull();
+        assertThat(service.mapPositions(StorySearchCriteria.defaults())).extracting(StoryMapPosition::id).containsExactly(result.id());
+        assertThat(service.mapMarkers(java.util.List.of(result.id())).getFirst().imageUrl()).isNull();
+    }
+
+    @Test
     void markerAndDetailReadsOnlyClassifyTheirRequestedStories() throws Exception {
         seedReadCertificates(10_000);
         UUID first = UUID.fromString("00000000-0000-0001-0000-000000000001");
@@ -517,6 +565,8 @@ class StoryQueryServicePostgresIT {
         assertThat(service.mapMarkers(java.util.List.of(first, second, third, fourth))).isEqualTo(expected);
         assertThat(service.story(first)).isPresent();
         assertThat(service.story(second).orElseThrow().representativeArticle().id()).isEqualTo(6);
+        assertThat(service.stories(0, 20, "time", "asc").stories().stream().filter(value -> value.id().equals(second))
+                .findFirst().orElseThrow().mapPreview()).isNull();
         assertThat(service.story(third).orElseThrow().representativeArticle().canonicalUrl())
                 .isEqualTo("https://updated.example.org/current");
         assertThat(service.story(fourth)).isEmpty();

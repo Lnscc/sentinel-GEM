@@ -97,5 +97,6 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
     return () => controller.abort();
   }, [bounds, debouncedQuery, filters.hours, filters.country, onResponseHeaders, queryValue, refreshKey]);
 
-  return { page, countries, countriesError, loadCountries: () => setCountriesRequested(true), error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
+  return { page: pageScope.current === visibleScope ? page : undefined,
+    countries, countriesError, loadCountries: () => setCountriesRequested(true), error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
 }

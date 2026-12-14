@@ -4,7 +4,8 @@ import type { StoryMapPosition } from "./mapTypes";
 
 const EMPTY_POSITIONS: StoryMapPosition[] = [];
 
-export default function useMapPositions(filters: StoryFilterValues, refreshKey: number, enabled = true) {
+export default function useMapPositions(filters: StoryFilterValues, refreshKey: number, enabled = true,
+                                        previews: StoryMapPosition[] = EMPTY_POSITIONS) {
   const query = filters.query.trim();
   const country = filters.country.trim();
   const scope = JSON.stringify([filters.hours, query, country]);
@@ -40,8 +41,10 @@ export default function useMapPositions(filters: StoryFilterValues, refreshKey: 
     return () => controller.abort();
   }, [country, debouncedQuery, enabled, filters.hours, query, refreshKey, scope]);
 
+  const isPreview = enabled && snapshot?.scope !== scope && failure?.scope !== scope && previews.length > 0;
   return {
-    positions: snapshot?.scope === scope ? snapshot.positions : EMPTY_POSITIONS,
+    positions: snapshot?.scope === scope ? snapshot.positions : isPreview ? previews : EMPTY_POSITIONS,
+    isPreview,
     error: failure?.scope === scope ? failure.message : undefined,
     isLoading,
   };
