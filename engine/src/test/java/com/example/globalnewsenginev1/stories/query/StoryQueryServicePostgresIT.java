@@ -474,6 +474,55 @@ class StoryQueryServicePostgresIT {
     }
 
     @Test
+    void standardViewKeepsExactTotalPriorityTiesAndAllMapPositions() throws Exception {
+        seedReadCertificates(101);
+        jdbc.execute("INSERT INTO story_projection_dirty_sources VALUES ('unrelated', 999999, TRUE)");
+        assertThat(jdbc.queryForObject(StandardStorySql.GUARD, Boolean.class,
+                time("2026-08-26T11:00:00Z"), "visible-version")).isTrue();
+        jdbc.execute("UPDATE stories SET independent_report_count = 3 WHERE representative_article_id = 101");
+        var service = standardViewService();
+        var criteria = new StorySearchCriteria(null, null, null, null, null, null, null, 24);
+        var page = service.stories(0, 100, "priority", "desc", criteria);
+        assertThat(page.total()).isEqualTo(101);
+        var ids = jdbc.queryForList("SELECT public_id FROM stories ORDER BY public_id", UUID.class);
+        assertThat(service.mapPositions(criteria)).extracting(StoryMapPosition::id).containsExactlyElementsOf(ids);
+        ids.add(0, ids.remove(100));
+        assertThat(page.stories()).extracting(StorySummary::id).containsExactlyElementsOf(ids.subList(0, 100));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "dirty", "expired", "null"})
+    void standardViewRejectsStaleStoredRowsWhenCertificationFails(String reason) throws Exception {
+        seedReadCertificates(2);
+        jdbc.execute("UPDATE articles SET first_seen_at = TIMESTAMPTZ '2026-08-25T10:00:00Z' WHERE id IN (1, 3)");
+        // Isolate each guard condition even though normal writes can invalidate multiple signals.
+        jdbc.execute("DELETE FROM story_projection_dirty_sources");
+        switch (reason) {
+            case "missing" -> jdbc.update("DELETE FROM story_read_certificates WHERE story_id = ?", new UUID(0, 1));
+            case "dirty" -> {
+                jdbc.execute("UPDATE story_read_certificates SET retention_floor = TIMESTAMPTZ '2026-09-01T10:00:00Z'");
+                jdbc.execute("INSERT INTO story_projection_dirty_sources VALUES ('source', 1, TRUE)");
+            }
+            case "expired" -> jdbc.update("UPDATE story_read_certificates SET retention_floor = ? WHERE story_id = ?",
+                    time("2026-08-25T10:00:00Z"), new UUID(0, 1));
+            case "null" -> { /* Article updates already cleared the floor. */ }
+            default -> throw new AssertionError(reason);
+        }
+        var service = standardViewService();
+        var criteria = new StorySearchCriteria(null, null, null, null, null, null, null, 24);
+        var page = service.stories(0, 100, "priority", "desc", criteria);
+        assertThat(page.total()).isOne();
+        assertThat(page.stories()).extracting(StorySummary::id).containsExactly(new UUID(1, 2));
+        assertThat(service.mapPositions(criteria)).extracting(StoryMapPosition::id).containsExactly(new UUID(1, 2));
+    }
+
+    private StoryQueryService standardViewService() {
+        // The seeded stories end exactly 24 hours before this clock.
+        var clock = Clock.fixed(Instant.parse("2026-09-02T11:00:00Z"), ZoneOffset.UTC);
+        return new StoryQueryService(jdbc, "visible-version", new RetentionWindow(clock));
+    }
+
+    @Test
     void certifiedListPreviewsAreAnExactSubsetOfMapPositionsAndMarkerRevisions() throws Exception {
         seedReadCertificates(8);
         String image = "https://bilder.example/世界/überblick.jpg";
