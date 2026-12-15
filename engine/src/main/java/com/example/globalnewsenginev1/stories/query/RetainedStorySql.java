@@ -9,6 +9,8 @@ final class RetainedStorySql {
     static final String LEGACY_MAP_FROM = from(false);
     static final String FROM = certifiedFrom(true);
     static final String MAP_FROM = certifiedFrom(false);
+    static final String STANDARD_FROM = certifiedFrom(true, "", true);
+    static final String STANDARD_MAP_FROM = certifiedFrom(false, "", true);
     static final String SELECTION_FROM = FROM;
     static final String PAGE_FROM = certifiedFrom(true,
             " AND stored.public_id IN (SELECT public_id FROM selected_page)");
@@ -26,22 +28,27 @@ final class RetainedStorySql {
     }
 
     private static String certifiedFrom(boolean details, String scope) {
+        return certifiedFrom(details, scope, false);
+    }
+
+    private static String certifiedFrom(boolean details, String scope, boolean standard) {
         String fallback = indexedProjection(details, """
                 WHERE stored.clustering_version_id = (SELECT version_id FROM read_bounds)
                   AND stored.id IN (SELECT id FROM uncertified)
                 """).replace("?", "(SELECT cutoff FROM read_bounds)");
-        return """
-            FROM (
-              WITH read_bounds AS (
-                SELECT CAST(? AS TIMESTAMP WITH TIME ZONE) AS cutoff, version.id AS version_id
-                FROM story_clustering_versions version
-                WHERE version.version_key = ? AND version.status = 'ACTIVE'
-              ), dirty_stories AS (
-                SELECT DISTINCT member.story_id
-                FROM story_projection_dirty_sources dirty
-                JOIN story_memberships member ON member.article_id = dirty.article_id AND member.current_marker = 1
-                JOIN read_bounds ON read_bounds.version_id = member.clustering_version_id
-                WHERE dirty.read_invalidated
+        // Standard reads only need the exception set. Its IDs are non-null story primary keys.
+        String eligibility = standard ? """
+              ), uncertified AS MATERIALIZED (
+                SELECT stored.id
+                FROM stories stored
+                JOIN read_bounds ON read_bounds.version_id = stored.clustering_version_id
+                LEFT JOIN story_read_certificates certificate ON certificate.story_id = stored.id
+                LEFT JOIN dirty_stories dirty ON dirty.story_id = stored.id
+                WHERE stored.state <> 'SUPERSEDED'
+                  AND (certificate.retention_floor IS NULL OR certificate.retention_floor < read_bounds.cutoff
+                       OR dirty.story_id IS NOT NULL)
+              )
+            """ : """
               ), certified AS (
                 SELECT stored.id
                 FROM stories stored
@@ -59,6 +66,27 @@ final class RetainedStorySql {
                 WHERE certified.id IS NULL AND stored.state <> 'SUPERSEDED'
                   %s
               )
+            """.formatted(scope, scope);
+        String eligibleRows = standard ? """
+              JOIN read_bounds ON read_bounds.version_id = stored.clustering_version_id
+              WHERE stored.state <> 'SUPERSEDED' AND stored.id NOT IN (SELECT id FROM uncertified)
+            """ : """
+              JOIN certified ON certified.id = stored.id
+              CROSS JOIN read_bounds
+            """;
+        return """
+            FROM (
+              WITH read_bounds AS (
+                SELECT CAST(? AS TIMESTAMP WITH TIME ZONE) AS cutoff, version.id AS version_id
+                FROM story_clustering_versions version
+                WHERE version.version_key = ? AND version.status = 'ACTIVE'
+              ), dirty_stories AS (
+                SELECT DISTINCT member.story_id
+                FROM story_projection_dirty_sources dirty
+                JOIN story_memberships member ON member.article_id = dirty.article_id AND member.current_marker = 1
+                JOIN read_bounds ON read_bounds.version_id = member.clustering_version_id
+                WHERE dirty.read_invalidated
+              %s
               SELECT stored.id, stored.public_id, stored.clustering_version_id, stored.state,
                      stored.effective_from, stored.effective_to,
                      CAST(stored.member_count AS BIGINT) AS member_count,
@@ -70,11 +98,10 @@ final class RetainedStorySql {
                      stored.representative_title, stored.representative_published_at, stored.representative_main_image_url,
                      TRUE AS representative_is_stored
               FROM stories stored
-              JOIN certified ON certified.id = stored.id
-              CROSS JOIN read_bounds
+              %s
               UNION ALL
               SELECT story.*
-            """.formatted(scope, scope) + fallback + """
+            """.formatted(eligibility, eligibleRows) + fallback + """
               WHERE (SELECT EXISTS(SELECT 1 FROM uncertified))
             ) story
             LEFT JOIN story_locations primary_location

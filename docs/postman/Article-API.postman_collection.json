@@ -1157,6 +1157,52 @@
       "name": "Validierung",
       "item": [
         {
+          "name": "Standardansicht der priorisierten Storys",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/stories?hours=24&offset=0&limit=100&sort=priority&direction=desc"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Vollstaendige erste Seite mit exakter Gesamtzahl', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const page = pm.response.json();",
+                "  pm.expect(page.offset).to.eql(0);",
+                "  pm.expect(page.limit).to.eql(100);",
+                "  pm.expect(Number.isSafeInteger(page.total)).to.eql(true);",
+                "  pm.expect(page.stories).to.have.lengthOf(Math.min(100, page.total));",
+                "  pm.expect(new Set(page.stories.map(s => s.id)).size).to.eql(page.stories.length);",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "Kartenpositionen der letzten 24 Stunden",
+          "request": { "method": "GET", "url": "{{baseUrl}}/stories/map-positions?hours=24" },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('Eindeutige, sortierte Kartenpositionen', () => {",
+                "  pm.response.to.have.status(200);",
+                "  const positions = pm.response.json();",
+                "  const ids = positions.map(p => p.id);",
+                "  pm.expect(ids).to.eql(Array.from(new Set(ids)).sort());",
+                "  positions.forEach(p => {",
+                "    pm.expect(p.latitude).to.be.within(-90, 90);",
+                "    pm.expect(p.longitude).to.be.within(-180, 180);",
+                "  });",
+                "});"
+              ]
+            }
+          }]
+        },
+        {
           "name": "Negativer Offset ergibt 400",
           "request": {
             "method": "GET",

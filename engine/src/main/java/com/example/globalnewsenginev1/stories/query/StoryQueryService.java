@@ -150,14 +150,33 @@ public class StoryQueryService {
         parameters.add(Timestamp.from(retention.cutoff()));
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
-        return reads.read(() -> jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
-                        + mapFrom + filters + """
-                         AND primary_location.latitude BETWEEN -90 AND 90
-                         AND primary_location.longitude BETWEEN -180 AND 180
-                         ORDER BY story.public_id
-                        """,
-                (rs, row) -> new StoryMapPosition(rs.getObject("public_id", UUID.class),
-                        rs.getDouble("latitude"), rs.getDouble("longitude")), parameters.toArray()));
+        boolean standard = standardWindow(criteria);
+        return reads.read(() -> {
+            boolean direct = standard && allCertified(parameters);
+            String from = direct ? StandardStorySql.MAP_FROM
+                    : standard ? RetainedStorySql.STANDARD_MAP_FROM : mapFrom;
+            return jdbcTemplate.query("SELECT story.public_id, primary_location.latitude, primary_location.longitude "
+                            + from + filters + """
+                             AND primary_location.latitude BETWEEN -90 AND 90
+                             AND primary_location.longitude BETWEEN -180 AND 180
+                             ORDER BY story.public_id
+                            """,
+                    (rs, row) -> new StoryMapPosition(rs.getObject("public_id", UUID.class),
+                            rs.getDouble("latitude"), rs.getDouble("longitude")),
+                    direct ? parameters.subList(1, parameters.size()).toArray() : parameters.toArray());
+        });
+    }
+
+    private boolean standardWindow(StorySearchCriteria criteria) {
+        return postgres && criteria.from() != null && criteria.to() != null
+                && (criteria.query() == null || criteria.query().isBlank())
+                && criteria.domain() == null && criteria.country() == null
+                && criteria.region() == null && criteria.bounds() == null;
+    }
+
+    private boolean allCertified(List<Object> parameters) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(StandardStorySql.GUARD, Boolean.class,
+                parameters.getFirst(), visibleVersion));
     }
 
     public List<StoryMapMarker> mapMarkers(List<UUID> ids) {
@@ -209,7 +228,8 @@ public class StoryQueryService {
         pageParameters.add(limit);
         pageParameters.add(offset);
         boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
-        String selectionFrom = storyFrom;
+        boolean standard = standardWindow(criteria) && offset == 0 && sort.equals("priority") && direction.equals("desc");
+        String selectionFrom = standard ? RetainedStorySql.STANDARD_FROM : storyFrom;
         String sql;
         if (selectBeforeHydration) {
             sql = "WITH selected_page AS (SELECT story.public_id, COUNT(*) OVER() AS filtered_total "
@@ -222,14 +242,25 @@ public class StoryQueryService {
             sql = storySelect + filters + order + "\nLIMIT ? OFFSET ?";
         }
         return reads.read(() -> {
-            List<StoryRow> rows = jdbcTemplate.query(sql,
+            boolean direct = standard && allCertified(filterParameters);
+            List<Object> bindings = pageParameters;
+            if (direct) {
+                var window = filterParameters.subList(1, filterParameters.size());
+                bindings = new ArrayList<>(window);
+                bindings.addAll(window);
+                bindings.add(limit);
+                bindings.add(offset);
+            }
+            List<StoryRow> rows = jdbcTemplate.query(
+                    direct ? StandardStorySql.list(STORY_COLUMNS, filters, order) : sql,
                     (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
-                    pageParameters.toArray());
+                    bindings.toArray());
             List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
-            long total = rows.isEmpty()
-                    ? jdbcTemplate.queryForObject(
-                            "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray())
-                    : rows.getFirst().total();
+            long total = rows.isEmpty() ? 0 : rows.getFirst().total();
+            if (rows.isEmpty() && offset > 0) {
+                total = jdbcTemplate.queryForObject(
+                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray());
+            }
             return new StoryPage(stories, offset, limit, total);
         });
     }
