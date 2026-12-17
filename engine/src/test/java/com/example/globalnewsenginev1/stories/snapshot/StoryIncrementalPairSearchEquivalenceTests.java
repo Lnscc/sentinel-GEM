@@ -21,6 +21,39 @@ class StoryIncrementalPairSearchEquivalenceTests {
     private static final Instant HISTORICAL = Instant.parse("2020-01-01T00:00:00Z");
 
     @Test
+    void densePagedSearchBatchesReadsAcrossQueriesAndPreservesOrderedEvidence() {
+        var inputs = new ArrayList<StorySnapshotRepository.SnapshotInput>();
+        for (int i = 0; i < 9216; i++) {
+            inputs.add(input(i + 1, HISTORICAL.plusSeconds(i), i % 2, 1));
+        }
+        var reads = new ArrayList<Integer>();
+        var ids = inputs.stream().map(StorySnapshotRepository.SnapshotInput::articleInputId).toArray(Long[]::new);
+        var paged = new StorySnapshotRepository.PagedInputs(inputs, ids, page -> {
+            reads.add(page.length);
+            var result = new java.util.HashMap<Long, float[]>();
+            for (long id : page) result.put(id, inputs.get((int) id - 1).decodedVector());
+            return result;
+        });
+        var eager = new StoryIncrementalPairSearch(version(2), inputs);
+        var search = new StoryIncrementalPairSearch(version(2), paged);
+        var changes = inputs.subList(0, 130);
+        for (int i = 0; i < changes.size(); i++) {
+            var query = changes.get(i);
+            search.prepareScores(changes, i);
+            var member = inputs.getLast();
+            assertThat(search.similarity(query, member)).isEqualTo(eager.similarity(query, member));
+            Predicate<StorySnapshotRepository.SnapshotInput> allowed = c -> c.articleInputId() % 3 == 0;
+            assertThat(search.findMatch(query, allowed)).isSameAs(eager.findMatch(query, allowed));
+        }
+        assertThat(search.result()).isEqualTo(eager.result());
+        assertThat(reads).hasSize(18).containsOnly(1024);
+        var sparse = List.of(inputs.getLast(), inputs.getFirst(), inputs.get(4000));
+        search.prepareEvidence(List.of(sparse));
+        for (var member : sparse) assertThat(search.vector(member)).isEqualTo(member.decodedVector());
+        assertThat(reads).hasSize(19).endsWith(3);
+    }
+
+    @Test
     void keepsRoundedTiesCompatibleAlternativesAndInclusiveHistoricalWindow() {
         var inputs = List.of(
                 input(9, HISTORICAL.minusSeconds(86_401), 1, 0),

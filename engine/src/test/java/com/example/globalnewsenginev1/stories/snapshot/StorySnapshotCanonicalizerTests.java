@@ -10,6 +10,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 class StorySnapshotCanonicalizerTests {
 
     @Test
+    void preservesOriginalInputHashesForEmptyAndMultiChunkUnicodeSnapshots() {
+        var watermark = Instant.parse("2026-07-25T10:15:30.123456789Z");
+        var inputs = java.util.Collections.nCopies(40, List.of(input("\u20AC", 1), input("\uD83D\uDE80", 2)))
+                .stream().flatMap(List::stream).toList();
+
+        assertThat(StorySnapshotCanonicalizer.snapshotInputHash("version-v1", watermark, List.of()))
+                .isEqualTo("1ac96c8f198d13e4bc44ccd076cf61efd343757064cce65633d2a35aa44bd9af");
+        assertThat(StorySnapshotCanonicalizer.snapshotInputHash("version-v1", watermark, inputs))
+                .isEqualTo("3fc3c5da39ff3c85e8c6a0b2c3b8944a916e5e2f4f98e592ce0125a959c44adb");
+    }
+
+    @Test
     void snapshotWatermarkKeyAndInputHashAreStableAndSensitiveToInputs() {
         Instant nanos = Instant.parse("2026-07-25T10:15:30.123456789Z");
         Instant watermark = Instant.parse("2026-07-25T10:15:30.123456Z");

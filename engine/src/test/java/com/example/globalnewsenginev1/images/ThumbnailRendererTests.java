@@ -1,6 +1,8 @@
 package com.example.globalnewsenginev1.images;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.imageio.ImageIO;
 import java.awt.Color;
@@ -35,6 +37,33 @@ class ThumbnailRendererTests {
         assertThat(new Color(thumbnail.getRGB(76, 0)).getRed()).isGreaterThan(220);
         assertThat(result[0] & 255).isEqualTo(0xff);
         assertThat(result[1] & 255).isEqualTo(0xd8);
+    }
+
+    @Test
+    void limitsTwentyMegapixelDecodeBeforeResizing() {
+        var params = new javax.imageio.ImageReadParam();
+        ThumbnailRenderer.configureCrop(params, 5000, 4000, 152, 88, 152.0 / 5000);
+        assertThat(params.getSourceRegion()).isEqualTo(new java.awt.Rectangle(0, 552, 5000, 2895));
+        assertThat(params.getSourceXSubsampling()).isEqualTo(16);
+        assertThat(params.getSourceYSubsampling()).isEqualTo(16);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"jpeg", "png"})
+    void samplesTheCenterOfLargePanoramas(String format) throws Exception {
+        var image = new BufferedImage(3000, 880, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        graphics.setColor(Color.GREEN);
+        graphics.fillRect(740, 0, 1520, 880);
+        graphics.dispose();
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(image, format, bytes);
+        var result = ImageIO.read(new ByteArrayInputStream(renderer.render(bytes.toByteArray())));
+        assertThat(result.getWidth()).isEqualTo(152);
+        assertThat(result.getHeight()).isEqualTo(88);
+        for (int x : new int[]{2, 76, 149}) {
+            assertThat(new Color(result.getRGB(x, 44)).getGreen()).isGreaterThan(240);
+        }
     }
 
     @Test

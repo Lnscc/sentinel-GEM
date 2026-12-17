@@ -474,6 +474,35 @@ class StorySnapshotRepository {
         if (vectorRefs.isEmpty()) return inputs;
         Long[] ids = inputs.stream().filter(input -> vectorRefs.contains(input.articleRef()))
                 .map(SnapshotInput::articleInputId).toArray(Long[]::new);
+        // A 1536-dimensional vector takes 6 KiB before Java object overhead.
+        // Keep small worksets eager, but never allocate the entire dense window.
+        if (ids.length > 8192) {
+            return new PagedInputs(inputs, ids, page -> loadVectorPage(snapshotId, page));
+        }
+        Map<Long, float[]> vectors = loadVectorPage(snapshotId, ids);
+        return inputs.stream().map(input -> new SnapshotInput(input.articleInputId(), input.articleRef(),
+                input.articleInputFingerprint(), input.effectiveAt(), input.effectiveAtSource(), input.normalizedTitle(),
+                input.titleInputHash(), input.embeddingArtifactId(), input.vectorHash(), null,
+                input.embeddingDimension(), vectors.get(input.articleInputId()), input.articleId())).toList();
+    }
+
+    static final class PagedInputs extends java.util.AbstractList<SnapshotInput> {
+        private final List<SnapshotInput> inputs;
+        final Long[] vectorIds;
+        final java.util.function.Function<Long[], Map<Long, float[]>> loader;
+
+        PagedInputs(List<SnapshotInput> inputs, Long[] vectorIds,
+                    java.util.function.Function<Long[], Map<Long, float[]>> loader) {
+            this.inputs = inputs;
+            this.vectorIds = vectorIds;
+            this.loader = loader;
+        }
+
+        @Override public SnapshotInput get(int index) { return inputs.get(index); }
+        @Override public int size() { return inputs.size(); }
+    }
+
+    private Map<Long, float[]> loadVectorPage(long snapshotId, Long[] ids) {
         Map<Long, float[]> vectors = new HashMap<>();
         jdbcTemplate.query(connection -> {
             var statement = connection.prepareStatement("""
@@ -491,10 +520,10 @@ class StorySnapshotRepository {
         }, (org.springframework.jdbc.core.RowCallbackHandler) row -> vectors.put(row.getLong("article_input_id"),
                 ExactCosine.decode(row.getBytes("vector_bytes"), row.getInt("embedding_dimension"),
                         row.getString("vector_hash"))));
-        return inputs.stream().map(input -> new SnapshotInput(input.articleInputId(), input.articleRef(),
-                input.articleInputFingerprint(), input.effectiveAt(), input.effectiveAtSource(), input.normalizedTitle(),
-                input.titleInputHash(), input.embeddingArtifactId(), input.vectorHash(), null,
-                input.embeddingDimension(), vectors.get(input.articleInputId()), input.articleId())).toList();
+        if (vectors.size() != ids.length) {
+            throw new IllegalStateException("Incomplete immutable snapshot vector page");
+        }
+        return vectors;
     }
 
     private List<SnapshotInput> loadSnapshotInputs(long snapshotId, boolean decodeVectors) {

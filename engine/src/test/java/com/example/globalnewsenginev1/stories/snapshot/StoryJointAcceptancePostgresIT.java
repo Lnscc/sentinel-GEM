@@ -52,6 +52,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Controlled local workload, deliberately not a claim about production representativeness. */
 public class StoryJointAcceptancePostgresIT {
+    private final String memoryPhase = System.getProperty("it.joint.memory", "");
     private static final String VERSION = "story-mvp-title-embedding-24h-v1.1.0";
     private static final int DIMENSION = 1536;
     private final int inputs = Integer.getInteger("it.joint.inputs", 107_000);
@@ -102,10 +103,11 @@ public class StoryJointAcceptancePostgresIT {
         if (!url.matches("jdbc:postgresql://(?:localhost:55424|127\\.0\\.0\\.1:55424|postgres:5432|gem124-postgres:5432)/gem124")) {
             throw new IllegalArgumentException("Only the dedicated local GEM-124 Docker database is allowed");
         }
-        String schema = "joint_" + UUID.randomUUID().toString().replace("-", "");
+        assertThat(memoryPhase).isIn("", "prepare", "measure");
+        String schema = memoryPhase.isEmpty() ? "joint_" + UUID.randomUUID().toString().replace("-", "") : "joint_ram";
         var admin = dataSource(url);
         var adminJdbc = new JdbcTemplate(admin);
-        adminJdbc.execute("CREATE SCHEMA " + schema);
+        if (!memoryPhase.equals("measure")) adminJdbc.execute("CREATE SCHEMA " + schema);
         source = dataSource(url);
         source.setCurrentSchema(schema);
         jdbc = new JdbcTemplate(source);
@@ -135,7 +137,47 @@ public class StoryJointAcceptancePostgresIT {
         try {
             Flyway.configure().dataSource(source).locations("classpath:db/migration")
                     .schemas(schema).defaultSchema(schema).load().migrate();
+            if (memoryPhase.equals("measure")) {
+                memoryTrial(schema);
+                return;
+            }
             seed();
+            if (memoryPhase.equals("prepare")) {
+                // All synthetic members share the same first-seen instant.
+                jdbc.execute("""
+                    -- Startup rebuilds locations from events and mentions, including confidence.
+                    WITH import AS (
+                        INSERT INTO gdelt_import_files (dataset_type, source_file, source_url, source_timestamp,
+                            status, row_count, started_at, completed_at)
+                        VALUES ('EVENTS','joint-map.export.CSV.zip','http://local.invalid/map',now(),
+                            'COMPLETED',(SELECT count(*) FROM joint_fixture WHERE n % 9 = 1),now(),now())
+                        RETURNING id, source_file, source_timestamp
+                    )
+                    INSERT INTO gdelt_events (id, import_file_id, source_file, source_timestamp, row_number,
+                        ingested_at, parsed_at, global_event_id, article_id, source_url, action_geo_type,
+                        action_geo_name, action_geo_country_code, action_geo_adm1_code, action_geo_latitude,
+                        action_geo_longitude, action_geo_feature_id)
+                    SELECT 700000000+f.n, i.id, i.source_file, i.source_timestamp, f.n, now(), now(), 700000000+f.n,
+                        a.id, a.canonical_url, 4, 'Berlin', 'GM', 'GM16', 52.52, 13.405, '2950159'
+                    FROM joint_fixture f JOIN articles a ON a.url_hash=f.ref CROSS JOIN import i WHERE f.n % 9 = 1;
+                    WITH import AS (
+                        INSERT INTO gdelt_import_files (dataset_type, source_file, source_url, source_timestamp,
+                            status, row_count, started_at, completed_at)
+                        VALUES ('MENTIONS','joint-map.mentions.CSV.zip','http://local.invalid/mentions',now(),
+                            'COMPLETED',(SELECT count(*) FROM joint_fixture WHERE n % 9 = 1),now(),now())
+                        RETURNING id, source_file, source_timestamp
+                    )
+                    INSERT INTO gdelt_mentions (id, import_file_id, source_file, source_timestamp, row_number,
+                        ingested_at, parsed_at, global_event_id, mention_identifier, confidence)
+                    SELECT e.id, i.id, i.source_file, i.source_timestamp, e.row_number, now(), now(), e.global_event_id, e.source_url, 80
+                    FROM gdelt_events e CROSS JOIN import i WHERE e.source_file='joint-map.export.CSV.zip';
+                    DELETE FROM story_projection_dirty_sources dirty USING articles a
+                    WHERE a.id = dirty.article_id AND a.domain = 'joint.example';
+                    UPDATE story_read_certificates SET retention_floor=(SELECT min(first_seen_at) FROM articles);
+                    ANALYZE stories,gdelt_events,gdelt_mentions,story_read_certificates;
+                    """);
+                return;
+            }
             report.put("fixturePreparationMs", elapsed(setupStarted));
             report.put("initialRelations", relations());
             report.put("distinctVectorHashes", count("SELECT COUNT(DISTINCT vector_hash) FROM story_embedding_artifacts"));
@@ -287,8 +329,85 @@ public class StoryJointAcceptancePostgresIT {
             Path output = Path.of(System.getProperty("it.joint.output", "target/gem124-benchmark/" + variant + ".json"));
             Files.createDirectories(output.toAbsolutePath().getParent());
             new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(output.toFile(), report);
-            if (!Boolean.getBoolean("it.joint.keep-schema")) adminJdbc.execute("DROP SCHEMA " + schema + " CASCADE");
+            if (memoryPhase.isEmpty() && !Boolean.getBoolean("it.joint.keep-schema")) adminJdbc.execute("DROP SCHEMA " + schema + " CASCADE");
         }
+    }
+
+    // Build the large synthetic corpus in a separate JVM. Measure only the running service and load drivers.
+    private void memoryTrial(String schema) throws Exception {
+        version = jdbc.queryForObject("SELECT id FROM story_clustering_versions WHERE status='ACTIVE'", Long.class);
+        assertThat(count("SELECT count(*) FROM joint_fixture")).isEqualTo(inputs);
+        int start = Integer.getInteger("it.joint.first-revision", 1);
+        var peak = Path.of("/sys/fs/cgroup/memory.peak");
+        assertThat(Files.readString(Path.of("/sys/fs/cgroup/memory.max")).trim()).isEqualTo("2147483648");
+        try (var app = application(schema); var client = HttpClient.newHttpClient();
+             var workers = Executors.newFixedThreadPool(5)) {
+            int port = ((ServletWebServerApplicationContext) app).getWebServer().getPort();
+            var renderer = app.getBean(com.example.globalnewsenginev1.images.ThumbnailRenderer.class);
+            assertThat(count("SELECT count(*) FROM story_locations")).isPositive();
+            var jpeg = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(5000, 4000,
+                    java.awt.image.BufferedImage.TYPE_3BYTE_BGR), "jpeg", jpeg);
+            byte[] original = jpeg.toByteArray();
+            AtomicLong images = new AtomicLong();
+            var jobs = new ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 2; i++) {
+                jobs.add(workers.submit(() -> {
+                    while (!stop.get()) {
+                        if (renderer.render(original).length == 0) throw new IllegalStateException("Empty image");
+                        images.incrementAndGet();
+                        pause(500);
+                    }
+                    return null;
+                }));
+            }
+            for (String endpoint : List.of("/stories?hours=24&limit=100&sort=priority&direction=desc",
+                    "/stories/map-positions?hours=24")) {
+                jobs.add(workers.submit(() -> {
+                    while (!stop.get()) {
+                        var response = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + endpoint))
+                                .timeout(Duration.ofSeconds(15)).build(), HttpResponse.BodyHandlers.ofByteArray());
+                        requests.add(Map.of("endpoint", endpoint, "status", response.statusCode(), "bytes", response.body().length));
+                        pause(1500);
+                    }
+                    return null;
+                }));
+            }
+            jobs.add(workers.submit(() -> importReplay(app.getBean(GdeltRawToStagingTransformer.class),
+                    app.getBean(ArticleExtractorService.class))));
+            try {
+                for (int i = start; i < start + intervals; i++) {
+                    var now = epoch.plusSeconds(7200L + (long) i * intervalSeconds);
+                    long started = System.nanoTime();
+                    revise(i, now);
+                    var result = service(now).processIncremental(1);
+                    assertThat(result.succeededVersions()).isOne();
+                    var run = jdbc.queryForMap("SELECT read_article_count,changed_article_count,candidate_count FROM story_processing_runs ORDER BY id DESC LIMIT 1");
+                    assertThat(((Number) run.get("read_article_count")).intValue()).isEqualTo(inputs);
+                    assertThat(((Number) run.get("changed_article_count")).intValue()).isEqualTo(changes);
+                    var step = Map.of("run", run, "elapsedMs", elapsed(started), "peak", Files.readString(peak).trim(),
+                            "images", images.get(), "requests", requests.size());
+                    report.put("revision" + i, step);
+                    System.out.println("GEM149 " + step);
+                }
+            } finally {
+                stop.set(true);
+                for (var job : jobs) job.get(25, TimeUnit.SECONDS);
+                report.put("httpStatuses", requests.stream().collect(java.util.stream.Collectors.groupingBy(
+                        row -> row.get("endpoint") + " " + row.get("status"), java.util.stream.Collectors.counting())));
+            }
+            assertThat(images.get()).isPositive();
+            assertThat(requests).isNotEmpty().allSatisfy(row -> {
+                assertThat(row.get("status")).isEqualTo(200);
+                assertThat((int) row.get("bytes")).isGreaterThan(2);
+            });
+            assertThat(imports).isNotEmpty().allSatisfy(row -> assertThat(row.get("errors")).isEqualTo(0L));
+            report.put("imports", imports.size());
+        }
+        long bytes = Long.parseLong(Files.readString(peak).trim());
+        report.put("peakBytes", bytes);
+        assertThat(bytes).isLessThanOrEqualTo(1548L * 1024 * 1024);
+        report.put("workloadCompleted", true);
     }
 
     private void seed() {
@@ -334,7 +453,7 @@ public class StoryJointAcceptancePostgresIT {
         var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         // Prewarm full historical snapshots so real 30-minute retention processes full-scale data
         // concurrently with the measured intervals, rather than only a tiny historical cohort.
-        for (int index = 0; index < 5; index++) {
+        for (int index = 0; index < (memoryPhase.isEmpty() ? 5 : 1); index++) {
             Instant at = epoch.plusSeconds(60L * (index + 1));
             snapshot(repository, rules, at, StorySnapshotService.RunMode.INCREMENTAL, false, tx);
         }
@@ -443,13 +562,13 @@ public class StoryJointAcceptancePostgresIT {
                 INSERT INTO story_article_inputs (clustering_version_id, article_id, article_ref, effective_at,
                     effective_at_source, normalized_title, title_input_hash, title_usability, article_input_fingerprint,
                     embedding_status, embedding_artifact_id, attempt_count, current_marker, created_at)
-                SELECT ?, article.id, f.ref, article.first_seen_at, 'PUBLISHED_AT',
+                SELECT ?, article.id, f.ref, article.first_seen_at - (f.n / ? * interval '1 day'), 'PUBLISHED_AT',
                     'Joint synthetic report ' || f.n || ' revision ' || ?, artifact.title_input_hash, 'USABLE',
                     repeat(md5(f.ref || ':' || ?), 2), 'READY', artifact.id, 1, 1, ?
                 FROM joint_fixture f JOIN articles article ON article.url_hash = f.ref
                 JOIN story_embedding_artifacts artifact ON artifact.title_input_hash = repeat(md5('title:' || f.n || ':' || ?), 2)
                 WHERE f.n <= ?
-                """, version, revision, revision, ts(now), revision, number);
+                """, version, memoryPhase.isEmpty() ? Integer.MAX_VALUE : 55000, revision, revision, ts(now), revision, number);
     }
 
     private void revise(int revision, Instant now) {
@@ -469,6 +588,14 @@ public class StoryJointAcceptancePostgresIT {
                     List<ExistingAssignment> assignments, int hours) {
                 List<SnapshotInput> loaded = variant.equals("reference") ? loadIncrementalSnapshotInputs(snapshot)
                         : super.loadIncrementalSnapshotInputs(snapshot, changed, assignments, hours);
+                if (loaded instanceof StorySnapshotRepository.PagedInputs paged) {
+                    lastVectorCount = 0;
+                    return new PagedInputs(paged, paged.vectorIds, ids -> {
+                        var page = paged.loader.apply(ids);
+                        lastVectorCount += page.size();
+                        return page;
+                    });
+                }
                 lastVectorCount = loaded.stream().filter(input -> input.decodedVector() != null).count();
                 return loaded;
             }
@@ -513,7 +640,7 @@ public class StoryJointAcceptancePostgresIT {
     }
 
     private void importReplay(GdeltRawToStagingTransformer staging, ArticleExtractorService extractor) {
-        int batch = 0;
+        int batch = memoryPhase.isEmpty() ? 0 : Integer.getInteger("it.joint.first-revision", 1) * 10000;
         while (!stop.get()) {
             try {
                 int index = ++batch;

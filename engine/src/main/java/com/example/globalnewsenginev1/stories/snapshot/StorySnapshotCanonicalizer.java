@@ -22,6 +22,7 @@ final class StorySnapshotCanonicalizer {
             Instant watermark,
             List<StorySnapshotRepository.SnapshotInput> inputs
     ) {
+        MessageDigest digest = newSha256();
         StringBuilder canonical = new StringBuilder();
         field(canonical, "format", "story-snapshot-input-v1");
         field(canonical, "clusteringVersion", versionKey);
@@ -32,8 +33,13 @@ final class StorySnapshotCanonicalizer {
             field(canonical, "embeddingArtifactId", Long.toString(input.embeddingArtifactId()));
             field(canonical, "vectorHash", String.valueOf(input.vectorHash()));
             field(canonical, "effectiveAt", input.effectiveAt().toString());
+            // Flush complete records so UTF-8 characters never span chunks.
+            if (canonical.length() >= 8192) {
+                digest.update(canonical.toString().getBytes(StandardCharsets.UTF_8));
+                canonical.setLength(0);
+            }
         }
-        return sha256(canonical.toString());
+        return HexFormat.of().formatHex(digest.digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     static String snapshotKey(String versionKey, Instant watermark, String snapshotInputHash) {
@@ -81,8 +87,12 @@ final class StorySnapshotCanonicalizer {
     }
 
     static String sha256(byte[] bytes) {
+        return HexFormat.of().formatHex(newSha256().digest(bytes));
+    }
+
+    private static MessageDigest newSha256() {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException exception) {
             throw new IllegalStateException("SHA-256 is unavailable", exception);
         }

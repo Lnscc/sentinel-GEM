@@ -103,7 +103,9 @@ public class StoryPartitionService {
                 .sorted(Comparator.comparing(StorySnapshotRepository.SnapshotInput::effectiveAt)
                         .thenComparing(StorySnapshotRepository.SnapshotInput::articleRef))
                 .toList();
-        for (var input : changedInputs) {
+        for (int i = 0; i < changedInputs.size(); i++) {
+            search.prepareScores(changedInputs, i);
+            var input = changedInputs.get(i);
             var match = search.findMatch(input, candidate -> {
                 Object group = groupByRef.get(candidate.articleRef());
                 return group != null && coherent(rules, input, membersByGroup.get(group), search);
@@ -121,6 +123,7 @@ public class StoryPartitionService {
                 groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(input);
             }
         }
+        search.prepareEvidence(groups.values());
         List<Component> components = new ArrayList<>();
         for (var entry : groups.entrySet()) {
             List<StorySnapshotRepository.SnapshotInput> members = entry.getValue();
@@ -290,11 +293,9 @@ public class StoryPartitionService {
                                     StoryIncrementalPairSearch search) {
         if (!usesCompleteLinkage(rules)) return true;
         Duration window = Duration.ofHours(rules.windowHours());
-        float[] inputVector = search.vector(input);
         for (var member : members) {
-            if (ExactCosine.similarity(inputVector, search.vector(member))
-                    .compareTo(rules.threshold()) < 0
-                    || Duration.between(input.effectiveAt(), member.effectiveAt()).abs().compareTo(window) > 0
+            if (Duration.between(input.effectiveAt(), member.effectiveAt()).abs().compareTo(window) > 0
+                    || search.similarity(input, member).compareTo(rules.threshold()) < 0
                     || !compatibleSubjects(rules, input.normalizedTitle(), member.normalizedTitle())) {
                 return false;
             }

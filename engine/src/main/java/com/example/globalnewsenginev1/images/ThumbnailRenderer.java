@@ -3,8 +3,10 @@ package com.example.globalnewsenginev1.images;
 import org.springframework.stereotype.Component;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
 import javax.imageio.ImageWriteParam;
 import java.awt.Color;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -17,7 +19,8 @@ public class ThumbnailRenderer {
     static final int HEIGHT = 88;
     static final long MAX_PIXELS = 20_000_000;
 
-    public byte[] render(byte[] original) throws IOException {
+    // Keep downloads concurrent, but only one decoder (including WebP scratch buffers) in memory.
+    public synchronized byte[] render(byte[] original) throws IOException {
         // Memory-backed streams prevent ImageIO from retaining original files on disk.
         try (var input = new javax.imageio.stream.MemoryCacheImageInputStream(new ByteArrayInputStream(original))) {
             var readers = ImageIO.getImageReaders(input);
@@ -33,15 +36,21 @@ public class ThumbnailRenderer {
                 double scale = Math.min(1, Math.max((double) WIDTH / width, (double) HEIGHT / height));
                 int targetWidth = Math.min(WIDTH, Math.max(1, (int) Math.round(width * scale)));
                 int targetHeight = Math.min(HEIGHT, Math.max(1, (int) Math.round(height * scale)));
-                var source = reader.read(0);
+                var parametersIn = reader.getDefaultReadParam();
+                String format = reader.getFormatName();
+                if ("JPEG".equalsIgnoreCase(format) || "PNG".equalsIgnoreCase(format)) {
+                    configureCrop(parametersIn, width, height, targetWidth, targetHeight, scale);
+                }
+                var source = reader.read(0, parametersIn);
                 var thumbnail = new BufferedImage(targetWidth, targetHeight, BufferedImage.TYPE_INT_RGB);
                 var graphics = thumbnail.createGraphics();
                 try {
                     graphics.setColor(Color.WHITE);
                     graphics.fillRect(0, 0, targetWidth, targetHeight);
                     graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-                    int drawnWidth = Math.max(1, (int) Math.round(width * scale));
-                    int drawnHeight = Math.max(1, (int) Math.round(height * scale));
+                    boolean cropped = parametersIn.getSourceRegion() != null;
+                    int drawnWidth = cropped ? targetWidth : Math.max(1, (int) Math.round(width * scale));
+                    int drawnHeight = cropped ? targetHeight : Math.max(1, (int) Math.round(height * scale));
                     graphics.drawImage(source, (targetWidth - drawnWidth) / 2, (targetHeight - drawnHeight) / 2,
                             drawnWidth, drawnHeight, null);
                 } finally {
@@ -67,5 +76,15 @@ public class ThumbnailRenderer {
                 reader.dispose();
             }
         }
+    }
+
+    static void configureCrop(ImageReadParam params, int width, int height,
+                              int targetWidth, int targetHeight, double scale) {
+        int w = Math.min(width, (int) Math.round(targetWidth / scale));
+        int h = Math.min(height, (int) Math.round(targetHeight / scale));
+        params.setSourceRegion(new Rectangle((width - w) / 2, (height - h) / 2, w, h));
+        // Keep at least two samples per output pixel when downsampling large sources.
+        int step = Math.max(1, (int) (0.5 / scale));
+        params.setSourceSubsampling(step, step, 0, 0);
     }
 }
