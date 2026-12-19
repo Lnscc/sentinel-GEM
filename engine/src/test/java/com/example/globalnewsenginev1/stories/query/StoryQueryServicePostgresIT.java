@@ -594,6 +594,37 @@ class StoryQueryServicePostgresIT {
     }
 
     @Test
+    void standardWindowMatchesUnscopedProjectionForMixedAndExpiredStories() throws Exception {
+        seedReadCertificates(4);
+        jdbc.execute("""
+                UPDATE articles SET first_seen_at = TIMESTAMPTZ '2026-08-25T10:00:00Z' WHERE id IN (1, 2, 6);
+                UPDATE story_article_inputs SET effective_at = NULL, title_input_hash = NULL
+                  WHERE article_ref = 'article-5';
+                """);
+        var service = new StoryQueryService(jdbc, "visible-version", new RetentionWindow(QUERY_CLOCK));
+        var window = new StorySearchCriteria(QUERY_CLOCK.instant().minusSeconds(2 * 86400),
+                QUERY_CLOCK.instant(), null, null, null, null, null);
+        var expected = service.stories(0, 10, "priority", "desc");
+        assertThat(expected.total()).isEqualTo(3);
+        assertThat(service.stories(0, 10, "priority", "desc", window)).isEqualTo(expected);
+        assertThat(service.stories(0, 2, "priority", "desc", window).stories())
+                .isEqualTo(expected.stories().subList(0, 2));
+        assertThat(service.stories(2, 2, "priority", "desc", window).stories())
+                .isEqualTo(expected.stories().subList(2, 3));
+
+        // Without matching input, the remaining article's first-seen time sets the boundary.
+        jdbc.update("UPDATE story_article_inputs SET article_input_fingerprint = 'other' WHERE article_ref = 'article-5'");
+        jdbc.update("UPDATE articles SET first_seen_at = TIMESTAMPTZ '2026-09-01T12:00:00Z' WHERE id = 5");
+        var day = new StorySearchCriteria(QUERY_CLOCK.instant().minusSeconds(86400),
+                QUERY_CLOCK.instant(), null, null, null, null, null);
+        var page = service.stories(0, 10, "priority", "desc", day);
+        assertThat(page.total()).isOne();
+        assertThat(page.stories().getFirst().representativeArticle().id()).isEqualTo(5);
+        jdbc.update("UPDATE articles SET first_seen_at = first_seen_at - interval '1 microsecond' WHERE id = 5");
+        assertThat(service.stories(0, 10, "priority", "desc", day).total()).isZero();
+    }
+
+    @Test
     void scopedReadsPreserveMissingDirtyAndExpiredCertificateFallbacks() throws Exception {
         seedReadCertificates(4);
         UUID first = UUID.fromString("00000000-0000-0001-0000-000000000001");
