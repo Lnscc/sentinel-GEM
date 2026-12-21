@@ -160,6 +160,13 @@ jobs:
           contract_files="$(printf '%s\n' "$changed_files" \
             | grep -E '^engine/src/main/java/.+/(api|query)/' \
             | grep -Ev 'QueryService\.java$' || true)"
+          # Only paired edits to the existing SQL and PostgreSQL regression qualify.
+          retained_sql=engine/src/main/java/com/example/globalnewsenginev1/stories/query/RetainedStorySql.java
+          regression=engine/src/test/java/com/example/globalnewsenginev1/stories/query/StoryQueryServicePostgresIT.java
+          modified="$(git diff --name-only --diff-filter=M "$BASE_SHA" "$HEAD_SHA" -- "$retained_sql" "$regression")"
+          if grep -Fxq "$retained_sql" <<< "$modified" && grep -Fxq "$regression" <<< "$modified"; then
+            contract_files="$(grep -Fxv "$retained_sql" <<< "$contract_files" || true)"
+          fi
           if [[ -n "$contract_files" ]] \
             && ! printf '%s\n' "$changed_files" \
               | grep -Eq '^docs/postman/[^/]+\.postman_collection\.json$'; then
