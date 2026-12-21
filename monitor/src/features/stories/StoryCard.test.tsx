@@ -17,6 +17,11 @@ const story: Story = {
 describe("StoryCard", () => {
   afterEach(cleanup);
 
+  it.each([[1, "Domain"], [2, "Domains"]] as const)("bezeichnet %i Domains korrekt", (sourceCount, label) => {
+    const { getByText } = render(<StoryCard story={{ ...story, sourceCount }} />);
+    expect(getByText(`Artikel · ${label}`)).toBeInTheDocument();
+  });
+
   it("zeigt ein erfolgreich ladbares Story-Bild", () => {
     const { container } = render(<StoryCard story={story} />);
 
