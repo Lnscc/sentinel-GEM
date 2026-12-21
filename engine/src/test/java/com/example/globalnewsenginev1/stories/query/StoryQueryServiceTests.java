@@ -883,6 +883,7 @@ class StoryQueryServiceTests {
                 "/stories?offset=0&limit=100&sort=priority&direction=desc&hours=24"))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andReturn().getResponse();
+        assertThat(clock.calls).as("clock reads per story list request").isOne();
         var page = new com.fasterxml.jackson.databind.ObjectMapper().readTree(result.getContentAsByteArray());
         assertThat(page.path("total").asInt()).isEqualTo(2);
         assertThat(page.at("/stories/0/id").asText()).isEqualTo(first.toString());
