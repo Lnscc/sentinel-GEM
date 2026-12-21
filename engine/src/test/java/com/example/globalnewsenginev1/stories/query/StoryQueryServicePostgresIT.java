@@ -516,6 +516,33 @@ class StoryQueryServicePostgresIT {
         assertThat(service.mapPositions(criteria)).extracting(StoryMapPosition::id).containsExactly(new UUID(1, 2));
     }
 
+    @Test
+    void boundsPageAndEmptyPageCountStayUnnamedOnReusedConnection() throws Exception {
+        seedReadCertificates(2);
+        jdbc.update("UPDATE story_locations SET latitude = 49 WHERE story_id = (SELECT id FROM stories WHERE representative_article_id = 2)");
+        try (var connection = dataSource(schema).getConnection()) {
+            connection.unwrap(org.postgresql.PGConnection.class).setPrepareThreshold(2);
+            jdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(connection, true));
+            int pid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            var service = standardViewService();
+            var bounded = new StorySearchCriteria(null, null, null, null, null, null,
+                    new StorySearchCriteria.Bounds(12, 51, 14, 53), 24);
+            var global = new StorySearchCriteria(null, null, null, null, null, null, null, 24);
+            for (int i = 0; i < 3; i++) {
+                assertThat(service.stories(0, 100, "priority", "desc", global).total()).isEqualTo(2);
+                var page = service.stories(0, 100, "priority", "desc", bounded);
+                assertThat(page.stories()).hasSize(1);
+                var empty = service.stories(100, 100, "priority", "desc", bounded);
+                assertThat(empty.stories()).isEmpty();
+                assertThat(empty.total()).isEqualTo(1);
+            }
+            assertThat(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class)).isEqualTo(pid);
+            var statements = jdbc.queryForList("SELECT statement FROM pg_prepared_statements WHERE NOT from_sql", String.class);
+            assertThat(statements).anyMatch(sql -> sql.contains("filtered_total") && !sql.contains("primary_location.latitude >="));
+            assertThat(statements).noneMatch(sql -> sql.contains("primary_location.latitude >="));
+        }
+    }
+
     private StoryQueryService standardViewService() {
         // The seeded stories end exactly 24 hours before this clock.
         var clock = Clock.fixed(Instant.parse("2026-09-02T11:00:00Z"), ZoneOffset.UTC);
