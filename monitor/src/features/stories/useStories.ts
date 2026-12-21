@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { MapBounds } from "../live-map/LiveMap";
 import type { StoryPage } from "./storyTypes";
 import type { CountryOption, StoryFilterValues } from "./StoryFilters";
@@ -12,7 +12,7 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
   const bounds = mapBounds && [mapBounds.west, mapBounds.south, mapBounds.east, mapBounds.north]
     .map((value) => Number(value.toFixed(5))).join(",");
   const visibleScope = JSON.stringify([filters.hours, queryValue, filters.country.trim(), bounds]);
-  const [page, setPage] = useState<StoryPage>();
+  const [cached, setCached] = useState<{ scope: string; page: StoryPage }>();
   const [debouncedQuery, setDebouncedQuery] = useState(queryValue);
   const [error, setError] = useState<string>();
   const [isLoading, setIsLoading] = useState(false);
@@ -21,8 +21,6 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
   const [countriesRequested, setCountriesRequested] = useState(Boolean(filters.country));
   const needsCountries = countriesRequested || Boolean(filters.country);
   const [refreshKey, setRefreshKey] = useState(0);
-  const pageScope = useRef<string | undefined>(undefined);
-  const pageCache = useRef<{ scope: string; page: StoryPage } | undefined>(undefined);
 
   const [countriesError, setCountriesError] = useState<string>();
   useEffect(() => {
@@ -56,7 +54,6 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
 
   useEffect(() => {
     setError(undefined);
-    setPage(pageScope.current === visibleScope ? pageCache.current?.page : undefined);
   }, [visibleScope]);
 
   useEffect(() => {
@@ -81,14 +78,11 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
       })
       .then((nextPage) => {
         if (controller.signal.aborted) return;
-        pageScope.current = scope;
-        pageCache.current = { scope, page: nextPage };
-        setPage(nextPage);
+        setCached({ scope, page: nextPage });
         setLastLoadedAt(new Date());
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          if (pageScope.current !== scope) setPage(undefined);
           setError(reason instanceof Error ? reason.message : "Unbekannter Fehler");
         }
       })
@@ -97,6 +91,6 @@ export default function useStories(filters: StoryFilterValues, mapBounds?: MapBo
     return () => controller.abort();
   }, [bounds, debouncedQuery, filters.hours, filters.country, onResponseHeaders, queryValue, refreshKey]);
 
-  return { page: pageScope.current === visibleScope ? page : undefined,
+  return { page: cached?.scope === visibleScope ? cached.page : undefined,
     countries, countriesError, loadCountries: () => setCountriesRequested(true), error, isLoading, lastLoadedAt, refreshKey, refresh: () => setRefreshKey((key) => key + 1) };
 }
