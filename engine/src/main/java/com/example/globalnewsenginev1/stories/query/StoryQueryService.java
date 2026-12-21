@@ -144,10 +144,11 @@ public class StoryQueryService {
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
-        criteria = validateCriteria(criteria);
+        Instant now = retention.now();
+        criteria = validateCriteria(criteria, now);
         if (criteria.bounds() != null) throw new IllegalArgumentException("map positions do not accept bounds");
         List<Object> parameters = new ArrayList<>();
-        parameters.add(Timestamp.from(retention.cutoff()));
+        parameters.add(Timestamp.from(now.minus(RetentionWindow.PERIOD)));
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
         boolean standard = standardWindow(criteria);
@@ -207,7 +208,7 @@ public class StoryQueryService {
     public StoryPage stories(int offset, int limit, String sort, String direction,
                              StorySearchCriteria criteria) {
         validatePagination(offset, limit);
-        criteria = validateCriteria(criteria);
+        criteria = validateCriteria(criteria, retention.now());
         String sortDirection = switch (direction) {
             case "asc" -> "ASC";
             case "desc" -> "DESC";
@@ -343,9 +344,8 @@ public class StoryQueryService {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria) {
+    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria, Instant now) {
         if (criteria == null) throw new IllegalArgumentException("search criteria must not be null");
-        Instant now = retention.now();
         if (criteria.hours() != null) {
             if (criteria.from() != null || criteria.to() != null || criteria.hours() < 1 || criteria.hours() > 168) {
                 throw new IllegalArgumentException("hours must be between 1 and 168 and cannot be combined with from/to");
