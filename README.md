@@ -18,16 +18,20 @@ stories in a live global map and links them to their articles and sources.
 - creates versioned story snapshots from title embeddings
 - exposes articles, stories and pipeline health through a REST API
 - presents located stories as clustered markers on an interactive world map
-- filters the Lagebild by 6, 12 or 24 hours, region, text and visible map area
+- filters the Lagebild by 6, 12 or 24 hours, country, text and visible map area
 - opens story details with their articles and source links
 - preserves filters, map bounds and the selected story in the URL and refreshes
   the story list every 60 seconds
 
-The Lagebild loads at most the 100 stories with the most articles for the
-selected period. Stories without coordinates remain available through the API
-but do not appear on the map. Text search is applied to this loaded set; there
-are no dedicated topic or source filters and updates are polled rather than
-pushed in real time.
+The monitor opens the Lagebild at `/`. Explore (`/explore`) lets you search
+stories and articles by source domain. Statistik (`/statistics`) shows operational metrics.
+
+The Lagebild requests up to 100 stories from the last 24 hours by default.
+It ranks stories by the number of distinct title hashes, highest first. The displayed
+domain count does not measure independent reporting. The API applies text,
+country and map bounds filters before pagination. The map requests positions
+separately, so it can show more stories than the list. Stories without
+coordinates remain available in the list when no spatial filter is applied.
 
 ## Architecture
 

@@ -66,14 +66,19 @@ GDELT Masterfile
 | `stories.embedding` | Titel-Inputs, Embeddings, Retries und Health verwalten |
 | `stories.snapshot` | Inputs einfrieren, Paare und Partition berechnen, Stories atomar publizieren und Versionen promovieren |
 | `stories.query` | aktuelle Stories der konfigurierten Version ueber Public IDs lesen |
-| `stories.api` | Story-Liste und -Detail ueber HTTP bereitstellen |
+| `stories.api` | Story-Liste, Details, Laender und Kartendaten ueber HTTP bereitstellen |
 | `monitor` | Stories filtern, geografisch darstellen und mit Artikeln und Quellen verknuepfen |
 
-Der Monitor fragt alle 60 Sekunden bis zu 100 Stories fuer die letzten 6, 12 oder 24 Stunden ab.
-Die API filtert Zeitraum und Region; die Oberflaeche filtert den geladenen Bestand zusaetzlich
-nach Text und sichtbarem Kartenausschnitt. MapLibre stellt nur Stories mit gueltigen Koordinaten
+Das Lagebild (`/`) fragt alle 60 Sekunden bis zu 100 Stories fuer die letzten 6, 12 oder 24 Stunden ab.
+Standard sind 24 Stunden. Die Liste zeigt zuerst Stories mit den meisten unterschiedlichen
+Titel-Hashes, bei Gleichstand entscheidet `effective_to` absteigend, dann `public_id` aufsteigend.
+Die API filtert Zeitraum, Land, Suchtext und optional den Kartenausschnitt vor der Seitenauswahl.
+Die angezeigte Domainanzahl ist kein Mass fuer unabhaengige Berichte.
+Die Karte laedt Positionen getrennt von der ersten Listenseite. MapLibre stellt nur Stories mit gueltigen Koordinaten
 dar und clustert nahe Marker. Filter, Kartenausschnitt und ausgewaehlte Story werden in der URL
-gespeichert. Topic- und Quellenfilter sowie Push-basierte Live-Aktualisierung sind nicht vorhanden.
+gespeichert. Das Lagebild hat keine eigenen Topic- oder Quellenfilter.
+Explore (`/explore`) filtert Stories und Artikel auch nach exakter Quellendomain.
+Die Statistik (`/statistics`) zeigt Betriebskennzahlen.
 
 ## Datenfluesse
 
@@ -116,6 +121,8 @@ zur gespeicherten Clustering-Version, nicht zur Scheduler-Konfiguration.
 
 ## REST API
 
+Die Tabelle nennt die Pfade der Engine. Der Monitor stellt ihnen `/api` voran.
+
 | Methode | Pfad | Zweck |
 |---|---|---|
 | `GET` | `/articles` | Artikel suchen und paginieren |
@@ -124,6 +131,9 @@ zur gespeicherten Clustering-Version, nicht zur Scheduler-Konfiguration.
 | `GET` | `/articles/themes/top` | haeufigste GKG-Themes |
 | `GET` | `/articles/extraction/health` | Pipeline- und Extraktionsfehler |
 | `GET` | `/stories` | aktuelle Stories stabil sortiert und paginiert |
+| `GET` | `/stories/countries` | Laender fuer den Filter |
+| `GET` | `/stories/map-positions` | Kartenpositionen unabhaengig von der Listenseite |
+| `GET` | `/stories/map-markers` | Markerdaten zu ausgewaehlten Story-IDs |
 | `GET` | `/stories/{id}` | Story-Metadaten und aktuelle Mitgliedschaften |
 
 Request-/Response-Vertrag und Tests stehen in der
