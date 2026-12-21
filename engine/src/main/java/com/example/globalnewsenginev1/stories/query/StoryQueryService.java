@@ -1,6 +1,9 @@
 package com.example.globalnewsenginev1.stories.query;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.postgresql.PGStatement;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Service;
@@ -229,6 +232,7 @@ public class StoryQueryService {
         pageParameters.add(offset);
         boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
         boolean standard = standardWindow(criteria) && offset == 0 && sort.equals("priority") && direction.equals("desc");
+        boolean bounded = postgres && criteria.bounds() != null;
         String selectionFrom = standard ? RetainedStorySql.STANDARD_FROM : storyFrom;
         String sql;
         if (selectBeforeHydration) {
@@ -253,16 +257,29 @@ public class StoryQueryService {
             }
             List<StoryRow> rows = jdbcTemplate.query(
                     direct ? StandardStorySql.list(STORY_COLUMNS, filters, order) : sql,
-                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
-                    bindings.toArray());
+                    listParameters(bindings, bounded),
+                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")));
             List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
             long total = rows.isEmpty() ? 0 : rows.getFirst().total();
             if (rows.isEmpty() && offset > 0) {
-                total = jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray());
+                total = jdbcTemplate.query("SELECT COUNT(*) " + selectionFrom + filters,
+                        listParameters(filterParameters, bounded), result -> {
+                            result.next();
+                            return result.getLong(1);
+                        });
             }
             return new StoryPage(stories, offset, limit, total);
         });
+    }
+
+    private static PreparedStatementSetter listParameters(List<Object> bindings, boolean bounded) {
+        var parameters = new ArgumentPreparedStatementSetter(bindings.toArray());
+        if (!bounded) return parameters;
+        // Both page and empty-page count need plans based on the actual coordinates.
+        return statement -> {
+            statement.unwrap(PGStatement.class).setPrepareThreshold(0);
+            parameters.setValues(statement);
+        };
     }
 
     private List<StorySummary> withLocations(List<StorySummary> stories) {
