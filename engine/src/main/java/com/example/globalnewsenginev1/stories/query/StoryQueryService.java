@@ -1,6 +1,9 @@
 package com.example.globalnewsenginev1.stories.query;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.postgresql.PGStatement;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Service;
@@ -208,7 +211,9 @@ public class StoryQueryService {
     public StoryPage stories(int offset, int limit, String sort, String direction,
                              StorySearchCriteria criteria) {
         validatePagination(offset, limit);
-        criteria = validateCriteria(criteria, retention.now());
+        Instant now = retention.now();
+        criteria = validateCriteria(criteria, now);
+        Timestamp cutoff = Timestamp.from(now.minus(RetentionWindow.PERIOD));
         String sortDirection = switch (direction) {
             case "asc" -> "ASC";
             case "desc" -> "DESC";
@@ -222,7 +227,7 @@ public class StoryQueryService {
             default -> throw new IllegalArgumentException("sort must be time, articleCount or priority");
         };
         List<Object> filterParameters = new ArrayList<>();
-        filterParameters.add(Timestamp.from(retention.cutoff()));
+        filterParameters.add(cutoff);
         filterParameters.add(visibleVersion);
         String filters = filterClause(criteria, filterParameters);
         List<Object> pageParameters = new ArrayList<>(filterParameters);
@@ -230,6 +235,7 @@ public class StoryQueryService {
         pageParameters.add(offset);
         boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
         boolean standard = standardWindow(criteria) && offset == 0 && sort.equals("priority") && direction.equals("desc");
+        boolean bounded = postgres && criteria.bounds() != null;
         String selectionFrom = standard ? RetainedStorySql.STANDARD_FROM : storyFrom;
         String sql;
         if (selectBeforeHydration) {
@@ -254,20 +260,33 @@ public class StoryQueryService {
             }
             List<StoryRow> rows = jdbcTemplate.query(
                     direct ? StandardStorySql.list(STORY_COLUMNS, filters, order) : sql,
-                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
-                    bindings.toArray());
-            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
+                    listParameters(bindings, bounded),
+                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")));
+            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList(), cutoff);
             long total = rows.isEmpty() ? 0 : rows.getFirst().total();
             if (rows.isEmpty() && offset > 0) {
-                total = jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray());
+                total = jdbcTemplate.query("SELECT COUNT(*) " + selectionFrom + filters,
+                        listParameters(filterParameters, bounded), result -> {
+                            result.next();
+                            return result.getLong(1);
+                        });
             }
             return new StoryPage(stories, offset, limit, total);
         });
     }
 
-    private List<StorySummary> withLocations(List<StorySummary> stories) {
-        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList());
+    private static PreparedStatementSetter listParameters(List<Object> bindings, boolean bounded) {
+        var parameters = new ArgumentPreparedStatementSetter(bindings.toArray());
+        if (!bounded) return parameters;
+        // Both page and empty-page count need plans based on the actual coordinates.
+        return statement -> {
+            statement.unwrap(PGStatement.class).setPrepareThreshold(0);
+            parameters.setValues(statement);
+        };
+    }
+
+    private List<StorySummary> withLocations(List<StorySummary> stories, Timestamp cutoff) {
+        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList(), cutoff);
         return stories.stream().map(story -> new StorySummary(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.getOrDefault(story.id(), StoryLocations.EMPTY).primary(),
@@ -389,20 +408,21 @@ public class StoryQueryService {
     }
 
     private Optional<StoryDetail> readStory(UUID id) {
+        Timestamp cutoff = Timestamp.from(retention.cutoff());
         String sql = postgres ? STORY_COLUMNS + RetainedStorySql.DETAIL_FROM
                 : storySelect + " AND story.public_id = ?";
         Object[] parameters = postgres
-                ? new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id, id}
-                : new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id};
+                ? new Object[]{cutoff, visibleVersion, id, id}
+                : new Object[]{cutoff, visibleVersion, id};
         List<StorySummary> stories = jdbcTemplate.query(sql,
                 (resultSet, rowNum) -> summary(resultSet), parameters);
         if (stories.isEmpty()) {
             return Optional.empty();
         }
         StorySummary story = stories.getFirst();
-        StoryLocations locations = locations(List.of(id)).getOrDefault(id, StoryLocations.EMPTY);
+        StoryLocations locations = locations(List.of(id), cutoff).getOrDefault(id, StoryLocations.EMPTY);
         List<StoryMember> members = jdbcTemplate.query(MEMBER_SELECT, (resultSet, rowNum) -> new StoryMember(
-                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, Timestamp.from(retention.cutoff()));
+                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, cutoff);
         return Optional.of(new StoryDetail(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.primary(), locations.all(), story.representativeArticle(), members));
@@ -433,7 +453,7 @@ public class StoryQueryService {
                         resultSet.getString("main_image_url")));
     }
 
-    private Map<UUID, StoryLocations> locations(List<UUID> storyIds) {
+    private Map<UUID, StoryLocations> locations(List<UUID> storyIds, Timestamp cutoff) {
         if (storyIds.isEmpty()) return Map.of();
         String placeholders = String.join(", ", java.util.Collections.nCopies(storyIds.size(), "?"));
         String sql = """
@@ -456,7 +476,7 @@ public class StoryQueryService {
                 """.formatted(placeholders);
         List<Object> parameters = new ArrayList<>(List.of(visibleVersion));
         parameters.addAll(storyIds);
-        parameters.add(Timestamp.from(retention.cutoff()));
+        parameters.add(cutoff);
         Map<UUID, List<StoryLocation>> locations = new HashMap<>();
         jdbcTemplate.query(sql, resultSet -> {
             UUID storyId = resultSet.getObject("public_id", UUID.class);
