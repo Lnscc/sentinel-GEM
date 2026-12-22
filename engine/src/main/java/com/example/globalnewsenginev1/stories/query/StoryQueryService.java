@@ -407,20 +407,21 @@ public class StoryQueryService {
     }
 
     private Optional<StoryDetail> readStory(UUID id) {
+        Timestamp cutoff = Timestamp.from(retention.cutoff());
         String sql = postgres ? STORY_COLUMNS + RetainedStorySql.DETAIL_FROM
                 : storySelect + " AND story.public_id = ?";
         Object[] parameters = postgres
-                ? new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id, id}
-                : new Object[]{Timestamp.from(retention.cutoff()), visibleVersion, id};
+                ? new Object[]{cutoff, visibleVersion, id, id}
+                : new Object[]{cutoff, visibleVersion, id};
         List<StorySummary> stories = jdbcTemplate.query(sql,
                 (resultSet, rowNum) -> summary(resultSet), parameters);
         if (stories.isEmpty()) {
             return Optional.empty();
         }
         StorySummary story = stories.getFirst();
-        StoryLocations locations = locations(List.of(id), Timestamp.from(retention.cutoff())).getOrDefault(id, StoryLocations.EMPTY);
+        StoryLocations locations = locations(List.of(id), cutoff).getOrDefault(id, StoryLocations.EMPTY);
         List<StoryMember> members = jdbcTemplate.query(MEMBER_SELECT, (resultSet, rowNum) -> new StoryMember(
-                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, Timestamp.from(retention.cutoff()));
+                        article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, cutoff);
         return Optional.of(new StoryDetail(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.primary(), locations.all(), story.representativeArticle(), members));

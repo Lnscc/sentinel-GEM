@@ -735,6 +735,39 @@ class StoryQueryServiceTests {
         assertThat(search.stories()).extracting(StorySummary::id).containsExactly(new UUID(1, 2));
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 1})
+    void detailKeepsTheRepresentativeAndMembersAtOneCutoff(int startOffsetMillis) {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "boundary", "2026-09-01T10:00:00Z");
+        seedArticle(2, "recent", "2026-09-08T09:00:00Z");
+        var id = seedStory(1, 1, "boundary", "ACTIVE", "2026-09-01T10:00:00Z", "2026-09-08T09:00:00Z");
+        seedMember(1, 1, 2, 1, "MATCHED_COMPONENT");
+        seedLocation(1, "Berlin", "GM", "GM16", 52, 13, 100, 1, 1);
+        var clock = new java.time.Clock() {
+            int reads;
+            public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            public java.time.Clock withZone(java.time.ZoneId zone) { throw new UnsupportedOperationException(); }
+            public Instant instant() {
+                return Instant.parse("2026-09-08T10:00:00Z").plusMillis(++reads == 1 ? startOffsetMillis : 1);
+            }
+        };
+        var detail = new StoryQueryService(jdbc, "visible-version",
+                new com.example.globalnewsenginev1.retention.RetentionWindow(clock)).story(id).orElseThrow();
+        assertThat(clock.reads).isOne();
+        if (startOffsetMillis > 0) {
+            assertThat(detail.representativeArticle().id()).isEqualTo(2);
+            assertThat(detail.members()).extracting(m -> m.article().id()).containsExactly(2L);
+            assertThat(detail.location()).isNull();
+            assertThat(detail.locations()).isEmpty();
+            return;
+        }
+        assertThat(detail.representativeArticle().id()).isEqualTo(1);
+        assertThat(detail.members()).extracting(m -> m.article().id()).containsExactlyInAnyOrder(1L, 2L);
+        assertThat(detail.location().name()).isEqualTo("Berlin");
+        assertThat(detail.locations()).containsExactly(detail.location());
+    }
+
     private void seedArticle(long id, String ref, String seenAt) {
         seedArticle(id, ref, "example.org", seenAt);
     }
