@@ -32,7 +32,7 @@ final class RetainedStorySql {
     }
 
     private static String certifiedFrom(boolean details, String scope, boolean standard) {
-        String fallback = indexedProjection(details, """
+        String fallback = indexedProjection(details, standard && details, """
                 WHERE stored.clustering_version_id = (SELECT version_id FROM read_bounds)
                   AND stored.id IN (SELECT id FROM uncertified)
                 """).replace("?", "(SELECT cutoff FROM read_bounds)");
@@ -111,8 +111,8 @@ final class RetainedStorySql {
             """;
     }
 
-    private static String indexedProjection(boolean details, String filter) {
-        return projection(details, filter)
+    private static String indexedProjection(boolean details, boolean combineAggregates, String filter) {
+        return projection(details, filter, combineAggregates)
                 .replace("LEFT JOIN articles preferred_article ON preferred_article.id=stored.representative_article_id\n"
                         + "    AND preferred_article.first_seen_at>=stored.retention_cutoff",
                         "LEFT JOIN LATERAL (SELECT article.* FROM articles article"
@@ -139,7 +139,7 @@ final class RetainedStorySql {
     }
 
     private static String from(boolean details) {
-        return projection(details, "") + """
+        return projection(details, "", false) + """
             JOIN story_clustering_versions version
               ON version.id = story.clustering_version_id AND version.version_key = ? AND version.status = 'ACTIVE'
             LEFT JOIN story_locations primary_location
@@ -149,7 +149,7 @@ final class RetainedStorySql {
             """;
     }
 
-    private static String projection(boolean details, String storedFilter) {
+    private static String projection(boolean details, String storedFilter, boolean combineAggregates) {
         String title = details ? """
                 (SELECT g.page_title FROM gdelt_gkg g WHERE g.article_id = representative.id
                  AND NULLIF(TRIM(g.page_title), '') IS NOT NULL
@@ -211,6 +211,7 @@ final class RetainedStorySql {
                 LEFT JOIN expired ON expired.story_id=stored.id AND expired.clustering_version_id=stored.clustering_version_id
                 %s
               ) stored
+              %s
               LEFT JOIN articles preferred_article ON preferred_article.id=stored.representative_article_id
                 AND preferred_article.first_seen_at>=stored.retention_cutoff
               LEFT JOIN story_memberships preferred_member ON preferred_member.story_id=stored.id
@@ -225,9 +226,33 @@ final class RetainedStorySql {
                   AND member.current_marker = 1 AND candidate.first_seen_at >= stored.retention_cutoff
                 ORDER BY candidate.first_seen_at, candidate.id LIMIT 1))
             ) story
-            """.formatted(retained("MIN(COALESCE(input.effective_at, article.first_seen_at))",true),
-                    retained("MAX(COALESCE(input.effective_at, article.first_seen_at))",true),
-                    retained("COUNT(*)",false), retained("COUNT(DISTINCT article.domain)",false),
-                    retained("COUNT(DISTINCT input.title_input_hash)",true), title, published, image, storedFilter);
+            """.formatted(combineAggregates ? "kept.first_at" : retained("MIN(COALESCE(input.effective_at, article.first_seen_at))",true),
+                    combineAggregates ? "kept.last_at" : retained("MAX(COALESCE(input.effective_at, article.first_seen_at))",true),
+                    combineAggregates ? "kept.members" : retained("COUNT(*)",false),
+                    combineAggregates ? "kept.domains" : retained("COUNT(DISTINCT article.domain)",false),
+                    combineAggregates ? "kept.reports" : retained("COUNT(DISTINCT input.title_input_hash)",true),
+                    title, published, image, storedFilter,
+                    combineAggregates ? retainedAggregates() : "");
+    }
+
+    // The input key (version, article ref, fingerprint) is unique, so the left join
+    // preserves members without an input and cannot multiply the article count.
+    private static String retainedAggregates() {
+        return """
+            LEFT JOIN LATERAL (
+              SELECT MIN(COALESCE(input.effective_at, article.first_seen_at)) AS first_at,
+                     MAX(COALESCE(input.effective_at, article.first_seen_at)) AS last_at,
+                     COUNT(*) AS members, COUNT(DISTINCT article.domain) AS domains,
+                     COUNT(DISTINCT input.title_input_hash) AS reports
+              FROM story_memberships member
+              JOIN articles article ON article.id = member.article_id
+              LEFT JOIN story_article_inputs input ON input.clustering_version_id = member.clustering_version_id
+                AND input.article_ref = member.article_ref
+                AND input.article_input_fingerprint = member.article_input_fingerprint
+              WHERE stored.expired_member_count > 0 AND member.story_id = stored.id
+                AND member.clustering_version_id = stored.clustering_version_id
+                AND member.current_marker = 1 AND article.first_seen_at >= stored.retention_cutoff
+            ) kept ON TRUE
+            """;
     }
 }

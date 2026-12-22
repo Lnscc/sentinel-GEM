@@ -1,6 +1,9 @@
 package com.example.globalnewsenginev1.stories.query;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.postgresql.PGStatement;
+import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
+import org.springframework.jdbc.core.PreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Service;
@@ -144,7 +147,7 @@ public class StoryQueryService {
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
-        criteria = validateCriteria(criteria);
+        criteria = validateCriteria(criteria, retention.now());
         if (criteria.bounds() != null) throw new IllegalArgumentException("map positions do not accept bounds");
         List<Object> parameters = new ArrayList<>();
         parameters.add(Timestamp.from(retention.cutoff()));
@@ -207,7 +210,9 @@ public class StoryQueryService {
     public StoryPage stories(int offset, int limit, String sort, String direction,
                              StorySearchCriteria criteria) {
         validatePagination(offset, limit);
-        criteria = validateCriteria(criteria);
+        Instant now = retention.now();
+        criteria = validateCriteria(criteria, now);
+        Timestamp cutoff = Timestamp.from(now.minus(RetentionWindow.PERIOD));
         String sortDirection = switch (direction) {
             case "asc" -> "ASC";
             case "desc" -> "DESC";
@@ -221,7 +226,7 @@ public class StoryQueryService {
             default -> throw new IllegalArgumentException("sort must be time, articleCount or priority");
         };
         List<Object> filterParameters = new ArrayList<>();
-        filterParameters.add(Timestamp.from(retention.cutoff()));
+        filterParameters.add(cutoff);
         filterParameters.add(visibleVersion);
         String filters = filterClause(criteria, filterParameters);
         List<Object> pageParameters = new ArrayList<>(filterParameters);
@@ -229,6 +234,7 @@ public class StoryQueryService {
         pageParameters.add(offset);
         boolean selectBeforeHydration = criteria.query() == null || criteria.query().isBlank();
         boolean standard = standardWindow(criteria) && offset == 0 && sort.equals("priority") && direction.equals("desc");
+        boolean bounded = postgres && criteria.bounds() != null;
         String selectionFrom = standard ? RetainedStorySql.STANDARD_FROM : storyFrom;
         String sql;
         if (selectBeforeHydration) {
@@ -253,20 +259,33 @@ public class StoryQueryService {
             }
             List<StoryRow> rows = jdbcTemplate.query(
                     direct ? StandardStorySql.list(STORY_COLUMNS, filters, order) : sql,
-                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")),
-                    bindings.toArray());
-            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
+                    listParameters(bindings, bounded),
+                    (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")));
+            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList(), cutoff);
             long total = rows.isEmpty() ? 0 : rows.getFirst().total();
             if (rows.isEmpty() && offset > 0) {
-                total = jdbcTemplate.queryForObject(
-                        "SELECT COUNT(*) " + selectionFrom + filters, Long.class, filterParameters.toArray());
+                total = jdbcTemplate.query("SELECT COUNT(*) " + selectionFrom + filters,
+                        listParameters(filterParameters, bounded), result -> {
+                            result.next();
+                            return result.getLong(1);
+                        });
             }
             return new StoryPage(stories, offset, limit, total);
         });
     }
 
-    private List<StorySummary> withLocations(List<StorySummary> stories) {
-        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList(), Timestamp.from(retention.cutoff()));
+    private static PreparedStatementSetter listParameters(List<Object> bindings, boolean bounded) {
+        var parameters = new ArgumentPreparedStatementSetter(bindings.toArray());
+        if (!bounded) return parameters;
+        // Both page and empty-page count need plans based on the actual coordinates.
+        return statement -> {
+            statement.unwrap(PGStatement.class).setPrepareThreshold(0);
+            parameters.setValues(statement);
+        };
+    }
+
+    private List<StorySummary> withLocations(List<StorySummary> stories, Timestamp cutoff) {
+        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList(), cutoff);
         return stories.stream().map(story -> new StorySummary(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.getOrDefault(story.id(), StoryLocations.EMPTY).primary(),
@@ -343,9 +362,8 @@ public class StoryQueryService {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria) {
+    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria, Instant now) {
         if (criteria == null) throw new IllegalArgumentException("search criteria must not be null");
-        Instant now = retention.now();
         if (criteria.hours() != null) {
             if (criteria.from() != null || criteria.to() != null || criteria.hours() < 1 || criteria.hours() > 168) {
                 throw new IllegalArgumentException("hours must be between 1 and 168 and cannot be combined with from/to");
