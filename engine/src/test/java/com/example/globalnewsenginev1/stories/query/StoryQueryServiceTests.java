@@ -836,4 +836,58 @@ class StoryQueryServiceTests {
     private OffsetDateTime utc(String instant) {
         return Instant.parse(instant).atOffset(ZoneOffset.UTC);
     }
+    @Test
+    void listUsesOneRetentionInstantForMembersAndLocations() throws Exception {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "boundary", "2026-09-01T10:00:00Z");
+        seedArticle(2, "recent", "2026-09-08T09:00:00Z");
+        seedArticle(3, "other", "2026-09-08T08:00:00Z");
+        UUID mixed = seedStory(1, 1, "recent", "ACTIVE", "2026-09-01T10:00:00Z", "2026-09-08T09:00:00Z");
+        UUID other = seedStory(2, 1, "other", "ACTIVE", "2026-09-08T08:00:00Z");
+        seedMember(1, 1, 1, 1, "MATCHED_COMPONENT");
+        seedProjectionCounts(1, 2, 1, 2);
+        seedProjectionCounts(2, 1, 1, 1);
+        seedLocation(1, "Berlin", "GM", "GM16", 52, 13, 100, 1, 1);
+
+        Instant boundary = Instant.parse("2026-09-08T10:00:00Z");
+        Instant before = boundary.minusMillis(1);
+        Instant after = boundary.plusMillis(1);
+        var early = listAt(before, before, mixed, other);
+        var late = listAt(after, after, mixed, other);
+        var crossing = listAt(before, after, mixed, other);
+        assertThat(early.path("memberCount").asInt()).isEqualTo(2);
+        assertThat(early.path("location").path("name").asText()).isEqualTo("Berlin");
+        assertThat(early.path("locations").size()).isOne();
+        assertThat(early.hasNonNull("mapPreview")).isTrue();
+        assertThat(late.path("memberCount").asInt()).isOne();
+        assertThat(late.hasNonNull("location")).isFalse();
+        assertThat(late.path("locations").size()).isZero();
+        assertThat(late.hasNonNull("mapPreview")).isFalse();
+        assertThat(crossing).isEqualTo(early);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode listAt(Instant start, Instant hydration, UUID first, UUID second)
+            throws Exception {
+        // The original list read observed the clock for validation, selection, then location hydration.
+        var clock = new java.time.Clock() {
+            int calls;
+            public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            public java.time.Clock withZone(java.time.ZoneId zone) { throw new UnsupportedOperationException(); }
+            public Instant instant() { return ++calls <= 2 ? start : hydration; }
+        };
+        var query = new StoryQueryService(jdbc, "visible-version",
+                new com.example.globalnewsenginev1.retention.RetentionWindow(clock));
+        var api = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                new com.example.globalnewsenginev1.stories.api.StoryController(query)).build();
+        var result = api.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/stories?offset=0&limit=100&sort=priority&direction=desc&hours=24"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andReturn().getResponse();
+        assertThat(clock.calls).as("clock reads per story list request").isOne();
+        var page = new com.fasterxml.jackson.databind.ObjectMapper().readTree(result.getContentAsByteArray());
+        assertThat(page.path("total").asInt()).isEqualTo(2);
+        assertThat(page.at("/stories/0/id").asText()).isEqualTo(first.toString());
+        assertThat(page.at("/stories/1/id").asText()).isEqualTo(second.toString());
+        return page.at("/stories/0");
+    }
 }

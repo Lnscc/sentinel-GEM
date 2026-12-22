@@ -147,7 +147,7 @@ public class StoryQueryService {
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
-        criteria = validateCriteria(criteria);
+        criteria = validateCriteria(criteria, retention.now());
         if (criteria.bounds() != null) throw new IllegalArgumentException("map positions do not accept bounds");
         List<Object> parameters = new ArrayList<>();
         parameters.add(Timestamp.from(retention.cutoff()));
@@ -210,7 +210,9 @@ public class StoryQueryService {
     public StoryPage stories(int offset, int limit, String sort, String direction,
                              StorySearchCriteria criteria) {
         validatePagination(offset, limit);
-        criteria = validateCriteria(criteria);
+        Instant now = retention.now();
+        criteria = validateCriteria(criteria, now);
+        Timestamp cutoff = Timestamp.from(now.minus(RetentionWindow.PERIOD));
         String sortDirection = switch (direction) {
             case "asc" -> "ASC";
             case "desc" -> "DESC";
@@ -224,7 +226,7 @@ public class StoryQueryService {
             default -> throw new IllegalArgumentException("sort must be time, articleCount or priority");
         };
         List<Object> filterParameters = new ArrayList<>();
-        filterParameters.add(Timestamp.from(retention.cutoff()));
+        filterParameters.add(cutoff);
         filterParameters.add(visibleVersion);
         String filters = filterClause(criteria, filterParameters);
         List<Object> pageParameters = new ArrayList<>(filterParameters);
@@ -259,7 +261,7 @@ public class StoryQueryService {
                     direct ? StandardStorySql.list(STORY_COLUMNS, filters, order) : sql,
                     listParameters(bindings, bounded),
                     (resultSet, rowNum) -> new StoryRow(summary(resultSet), resultSet.getLong("filtered_total")));
-            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList());
+            List<StorySummary> stories = withLocations(rows.stream().map(StoryRow::story).toList(), cutoff);
             long total = rows.isEmpty() ? 0 : rows.getFirst().total();
             if (rows.isEmpty() && offset > 0) {
                 total = jdbcTemplate.query("SELECT COUNT(*) " + selectionFrom + filters,
@@ -282,8 +284,8 @@ public class StoryQueryService {
         };
     }
 
-    private List<StorySummary> withLocations(List<StorySummary> stories) {
-        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList());
+    private List<StorySummary> withLocations(List<StorySummary> stories, Timestamp cutoff) {
+        Map<UUID, StoryLocations> locations = locations(stories.stream().map(StorySummary::id).toList(), cutoff);
         return stories.stream().map(story -> new StorySummary(
                 story.id(), story.state(), story.effectiveFrom(), story.effectiveTo(),
                 locations.getOrDefault(story.id(), StoryLocations.EMPTY).primary(),
@@ -360,9 +362,8 @@ public class StoryQueryService {
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria) {
+    private StorySearchCriteria validateCriteria(StorySearchCriteria criteria, Instant now) {
         if (criteria == null) throw new IllegalArgumentException("search criteria must not be null");
-        Instant now = retention.now();
         if (criteria.hours() != null) {
             if (criteria.from() != null || criteria.to() != null || criteria.hours() < 1 || criteria.hours() > 168) {
                 throw new IllegalArgumentException("hours must be between 1 and 168 and cannot be combined with from/to");
@@ -417,7 +418,7 @@ public class StoryQueryService {
             return Optional.empty();
         }
         StorySummary story = stories.getFirst();
-        StoryLocations locations = locations(List.of(id)).getOrDefault(id, StoryLocations.EMPTY);
+        StoryLocations locations = locations(List.of(id), Timestamp.from(retention.cutoff())).getOrDefault(id, StoryLocations.EMPTY);
         List<StoryMember> members = jdbcTemplate.query(MEMBER_SELECT, (resultSet, rowNum) -> new StoryMember(
                         article(resultSet), resultSet.getString("assignment_reason")), visibleVersion, id, Timestamp.from(retention.cutoff()));
         return Optional.of(new StoryDetail(
@@ -450,7 +451,7 @@ public class StoryQueryService {
                         resultSet.getString("main_image_url")));
     }
 
-    private Map<UUID, StoryLocations> locations(List<UUID> storyIds) {
+    private Map<UUID, StoryLocations> locations(List<UUID> storyIds, Timestamp cutoff) {
         if (storyIds.isEmpty()) return Map.of();
         String placeholders = String.join(", ", java.util.Collections.nCopies(storyIds.size(), "?"));
         String sql = """
@@ -473,7 +474,7 @@ public class StoryQueryService {
                 """.formatted(placeholders);
         List<Object> parameters = new ArrayList<>(List.of(visibleVersion));
         parameters.addAll(storyIds);
-        parameters.add(Timestamp.from(retention.cutoff()));
+        parameters.add(cutoff);
         Map<UUID, List<StoryLocation>> locations = new HashMap<>();
         jdbcTemplate.query(sql, resultSet -> {
             UUID storyId = resultSet.getObject("public_id", UUID.class);
