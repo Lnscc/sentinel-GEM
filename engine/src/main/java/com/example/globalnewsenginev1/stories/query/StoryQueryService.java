@@ -147,10 +147,11 @@ public class StoryQueryService {
     }
 
     public List<StoryMapPosition> mapPositions(StorySearchCriteria criteria) {
-        criteria = validateCriteria(criteria, retention.now());
+        Instant now = retention.now();
+        criteria = validateCriteria(criteria, now);
         if (criteria.bounds() != null) throw new IllegalArgumentException("map positions do not accept bounds");
         List<Object> parameters = new ArrayList<>();
-        parameters.add(Timestamp.from(retention.cutoff()));
+        parameters.add(Timestamp.from(now.minus(RetentionWindow.PERIOD)));
         parameters.add(visibleVersion);
         String filters = filterClause(criteria, parameters);
         boolean standard = standardWindow(criteria);

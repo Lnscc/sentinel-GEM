@@ -737,6 +737,38 @@ class StoryQueryServiceTests {
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 1})
+    void mapUsesOneInstantForCoincidentRetentionAndSearchBoundaries(int startMillis) {
+        seedVersion(1, "visible-version", "ACTIVE");
+        seedArticle(1, "old", "2026-09-01T10:00:00Z");
+        seedArticle(2, "recent", "2026-09-08T09:00:00Z");
+        seedArticle(3, "day", "2026-09-07T10:00:00Z");
+        var mixed = seedStory(1, 1, "recent", "ACTIVE", "2026-09-01T10:00:00Z", "2026-09-08T09:00:00Z");
+        var day = seedStory(2, 1, "day", "ACTIVE", "2026-09-07T10:00:00Z");
+        seedMember(1, 1, 1, 1, "MATCHED_COMPONENT");
+        seedProjectionCounts(1, 2, 1, 2);
+        seedLocation(1, "Berlin", "GM", "GM16", 52, 13, 100, 1, 1);
+        seedLocation(2, "Paris", "FR", "FR11", 48, 2, 100, 1, 1);
+        Instant boundary = Instant.parse("2026-09-08T10:00:00Z");
+        var clock = new java.time.Clock() {
+            int reads;
+            public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            public java.time.Clock withZone(java.time.ZoneId zone) { throw new UnsupportedOperationException(); }
+            public Instant instant() { return boundary.plusMillis(reads++ == 0 ? startMillis : 1); }
+        };
+        var query = new StoryQueryService(jdbc, "visible-version",
+                new com.example.globalnewsenginev1.retention.RetentionWindow(clock));
+        var window = new StorySearchCriteria(null, null, null, null, null, null, null, 24);
+        var positions = query.mapPositions(window);
+        if (startMillis <= 0) {
+            assertThat(positions).extracting(StoryMapPosition::id).containsExactly(mixed, day);
+        } else {
+            assertThat(positions).isEmpty();
+        }
+        assertThat(clock.reads).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 0, 1})
     void detailKeepsTheRepresentativeAndMembersAtOneCutoff(int startOffsetMillis) {
         seedVersion(1, "visible-version", "ACTIVE");
         seedArticle(1, "boundary", "2026-09-01T10:00:00Z");
