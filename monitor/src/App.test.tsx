@@ -131,7 +131,7 @@ describe("Globales Lagebild", () => {
     expect(url.searchParams.get("limit")).toBe("100");
     expect(url.searchParams.get("hours")).toBe("24");
     expect(url.searchParams.has("from")).toBe(false);
-    expect(screen.getAllByText(/2 Artikel · 2 Quellen/)).toHaveLength(2);
+    expect(screen.getAllByText(/2 Artikel · 2 Domains/)).toHaveLength(2);
   });
 
   it("entfernt alte Story-Vorschauen sofort beim Filterwechsel und ignoriert verspätete Positionen", async () => {
