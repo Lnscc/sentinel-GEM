@@ -260,42 +260,52 @@ class StorySnapshotRetention {
     }
 
     private int deleteMembers(long snapshot) {
+        // A later batch may remove pairs that protected earlier inputs. Never persist this cursor.
+        long nextInput = Long.MIN_VALUE;
         int removed = 0;
         while (removed < batchSize) {
             int limit = Math.min(1000, batchSize - removed);
-            int chunk = deleteMemberChunk(snapshot, limit);
-            removed += chunk;
-            if (chunk < limit) break;
+            MemberChunk chunk = deleteMemberChunk(snapshot, nextInput, limit);
+            removed += chunk.count();
+            if (chunk.count() < limit || chunk.lastInput() == Long.MAX_VALUE) break;
+            nextInput = chunk.lastInput() + 1;
         }
         return removed;
     }
 
-    private int deleteMemberChunk(long snapshot, int limit) {
-        return jdbc.update("""
-                DELETE FROM story_snapshot_members target
-                USING (
-                    SELECT member.ctid FROM story_snapshot_members member
-                    WHERE member.snapshot_id = ?
-                      AND NOT EXISTS (
-                          SELECT 1 FROM story_assignment_decisions assignment
-                          WHERE assignment.snapshot_id = member.snapshot_id
-                            AND assignment.article_input_id = member.article_input_id
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM story_pair_decisions pair
-                          WHERE pair.snapshot_id = member.snapshot_id
-                            AND pair.left_article_input_id = member.article_input_id
-                      )
-                      AND NOT EXISTS (
-                          SELECT 1 FROM story_pair_decisions pair
-                          WHERE pair.snapshot_id = member.snapshot_id
-                            AND pair.right_article_input_id = member.article_input_id
-                      )
-                    ORDER BY member.article_input_id
-                    LIMIT ?
-                ) doomed
-                WHERE target.ctid = doomed.ctid
-                """, snapshot, limit);
+    private record MemberChunk(int count, long lastInput) { }
+
+    private MemberChunk deleteMemberChunk(long snapshot, long nextInput, int limit) {
+        // Keep TIDs within this statement. ANY lets PostgreSQL fetch just the bounded target rows.
+        return jdbc.queryForObject("""
+                WITH removed AS (
+                    DELETE FROM story_snapshot_members target
+                    WHERE target.ctid = ANY (ARRAY(
+                        SELECT member.ctid FROM story_snapshot_members member
+                        WHERE member.snapshot_id = ?
+                          AND member.article_input_id >= ?
+                          AND NOT EXISTS (
+                              SELECT 1 FROM story_assignment_decisions assignment
+                              WHERE assignment.snapshot_id = member.snapshot_id
+                                AND assignment.article_input_id = member.article_input_id
+                          )
+                          AND NOT EXISTS (
+                              SELECT 1 FROM story_pair_decisions pair
+                              WHERE pair.snapshot_id = member.snapshot_id
+                                AND pair.left_article_input_id = member.article_input_id
+                          )
+                          AND NOT EXISTS (
+                              SELECT 1 FROM story_pair_decisions pair
+                              WHERE pair.snapshot_id = member.snapshot_id
+                                AND pair.right_article_input_id = member.article_input_id
+                          )
+                        ORDER BY member.article_input_id
+                        LIMIT ?
+                    ))
+                    RETURNING target.article_input_id
+                )
+                SELECT COUNT(*), MAX(article_input_id) FROM removed
+                """, (rs, row) -> new MemberChunk(rs.getInt(1), rs.getLong(2)), snapshot, nextInput, limit);
     }
 
     record Batch(long snapshotId, int removedPairs, int removedMembers, boolean complete,
