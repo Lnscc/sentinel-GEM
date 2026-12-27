@@ -912,6 +912,82 @@ class StorySnapshotServicePostgresIT {
     }
 
     @Test
+    void laterPairBatchReleasesLowerInputAfterHigherMemberWasRemoved() {
+        activateIncrementalVersion();
+        for (String key : List.of("a", "b", "c", "d")) {
+            insertReadyInput(VERSION_24_ELIGIBILITY, key, vector(1, 0), effectiveAt, null);
+        }
+        var repo = new StorySnapshotRepository(jdbc);
+        var version = repo.findActiveVersion().getFirst();
+        long low = currentInput(version.key(), "a");
+        long assigned = currentInput(version.key(), "b");
+        long kept = currentInput(version.key(), "c");
+        long high = currentInput(version.key(), "d");
+        jdbc.update("UPDATE story_article_inputs SET embedding_status='PENDING' WHERE id=?", high);
+        long snapshot = 0;
+        for (int i = 0; i < 4; i++) {
+            var work = prepareRetentionWork(StorySnapshotService.RunMode.INCREMENTAL);
+            var time = OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
+            if (i == 0) {
+                snapshot = work.snapshot().id();
+                var search = StorySnapshotService.search(version, repo.loadSnapshotInputs(snapshot));
+                assertThat(search.decisions()).hasSize(3);
+                for (var pair : search.decisions()) {
+                    String hash = StorySnapshotCanonicalizer.decisionHash(work.snapshot(), pair.left(),
+                            pair.right(), pair, version.pairRuleVersion());
+                    repo.insertDecision(version, work.snapshot(), work.run(), pair, hash, clock.instant());
+                }
+                jdbc.update("""
+                        INSERT INTO story_assignment_decisions(decision_hash, clustering_version_id, run_id,
+                            snapshot_id, article_input_id, article_ref, article_input_fingerprint, result,
+                            assignment_reason, component_rule_version, best_comparison_article_ref, created_at)
+                        SELECT article_ref, clustering_version_id, ?, snapshot_id, article_input_id, article_ref,
+                            article_input_fingerprint, 'UNASSIGNED', 'fixture', 'fixture', ?, ?
+                        FROM story_snapshot_members WHERE snapshot_id=? AND article_input_id=?
+                        """, work.run().id(), ref("c"), time, snapshot, assigned);
+            }
+            jdbc.update("""
+                    INSERT INTO story_publish_commits(publish_key, clustering_version_id, snapshot_id,
+                        run_id, fencing_token, published_at) VALUES (repeat(?,64),?,?,?,?,?)
+                    """, Integer.toString(i), version.id(), work.snapshot().id(), work.run().id(),
+                    work.run().fencingToken(), time);
+            repo.completeRun(work.run(), 4, i == 0 ? 1 : 0, 0, i == 0 ? 3 : 0, clock.instant());
+            advance(Duration.ofMinutes(1));
+        }
+        String members = "SELECT article_input_id FROM story_snapshot_members WHERE snapshot_id=? ORDER BY 1";
+        String stats = "SELECT article_id FROM story_snapshot_statistics_members WHERE snapshot_id=? ORDER BY 1";
+        var original = jdbc.queryForList(stats, Long.class, snapshot);
+        assertThat(original).hasSize(4);
+        assertThat(jdbc.queryForList(members, Long.class, snapshot)).containsExactly(low, assigned, kept, high);
+        assertThat(prepareRetentionArchive(version.id())).isEqualTo(snapshot);
+        var cleanup = retention(1);
+        Instant cutoff = clock.instant().plusSeconds(1);
+        var first = cleanup.compactBatch(version.id(), cutoff);
+        assertThat(first.removedPairs()).isOne();
+        assertThat(first.removedMembers()).isOne();
+        assertThat(first.complete()).isFalse();
+        assertThat(jdbc.queryForList(members, Long.class, snapshot)).containsExactly(low, assigned, kept);
+        assertThat(jdbc.queryForList(stats, Long.class, snapshot)).isEqualTo(original);
+        var second = cleanup.compactBatch(version.id(), cutoff);
+        assertThat(second.removedPairs()).isOne();
+        assertThat(second.removedMembers()).isOne();
+        assertThat(second.complete()).isFalse();
+        assertThat(jdbc.queryForList(members, Long.class, snapshot)).containsExactly(assigned, kept);
+        assertThat(cleanup.compactBatch(version.id(), cutoff).complete()).isTrue();
+        assertThat(cleanup.compactBatch(version.id(), cutoff)).isNull();
+        assertThat(jdbc.queryForList(members, Long.class, snapshot)).containsExactly(assigned, kept);
+        assertThat(jdbc.queryForList(stats, Long.class, snapshot)).isEqualTo(original);
+        assertThat(jdbc.queryForList("SELECT article_input_id FROM story_assignment_decisions", Long.class))
+                .containsExactly(assigned);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM story_pair_decisions WHERE snapshot_id=?
+                  AND left_article_input_id=? AND right_article_input_id=?
+                """, Integer.class, snapshot, assigned, kept)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM story_snapshot_members WHERE snapshot_id<>?",
+                Integer.class, snapshot)).isEqualTo(12);
+    }
+
+    @Test
     void secondMemberChunkFailureRollsBackTheWholeBatchAndRetryKeepsTheAggregateLimit() {
         activateIncrementalVersion();
         insertReadyInput(VERSION_24_ELIGIBILITY, "a", vector(1, 0), effectiveAt, null);
