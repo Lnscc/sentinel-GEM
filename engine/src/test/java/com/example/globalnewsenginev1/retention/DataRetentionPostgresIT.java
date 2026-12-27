@@ -1,5 +1,6 @@
 package com.example.globalnewsenginev1.retention;
 
+import com.example.globalnewsenginev1.gdelt.GdeltDataset;
 import com.example.globalnewsenginev1.stories.snapshot.StoryLocationMaterializer;
 import com.example.globalnewsenginev1.stories.retention.DataRetentionService;
 import org.flywaydb.core.Flyway;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.dao.DataAccessException;
@@ -284,6 +286,31 @@ class DataRetentionPostgresIT {
         assertThat(count("story_pair_decisions")).isZero();
         assertThat(count("story_article_inputs")).isEqualTo(1);
         assertThat(count("articles")).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(GdeltDataset.class)
+    void unparsedPayloadExpiresStrictlyAfter168HoursBySourceTime(GdeltDataset dataset) {
+        Instant cutoff = NOW.minus(Duration.ofHours(168));
+        for (int delta = -1; delta <= 1; delta++) {
+            String file = (delta + 2) + "." + dataset.fileSuffix();
+            Timestamp source = ts(cutoff.plusSeconds(delta));
+            Long fileId = jdbc.queryForObject("""
+                    INSERT INTO gdelt_import_files(dataset_type,source_file,source_url,source_timestamp,status,started_at,completed_at)
+                    VALUES(?,?,?,?,'COMPLETED',?,?) RETURNING id
+                    """, Long.class, dataset.name(), file, "https://example.test/" + file, source, ts(NOW), ts(NOW));
+            jdbc.update("""
+                    INSERT INTO %s(import_file_id,source_file,source_timestamp,row_number,raw_tsv,ingested_at)
+                    VALUES(?,?,?,1,'unparsed',?)
+                    """.formatted(dataset.tableName()), fileId, file, source, ts(NOW));
+        }
+
+        retention.clean(NOW);
+
+        assertThat(jdbc.queryForList("SELECT source_timestamp FROM " + dataset.tableName()
+                + " ORDER BY source_timestamp", Timestamp.class))
+                .containsExactly(ts(cutoff), ts(cutoff.plusSeconds(1)));
+        assertThat(jdbc.queryForList("SELECT id FROM articles ORDER BY id", Long.class)).containsExactly(2L);
     }
 
     @Test
